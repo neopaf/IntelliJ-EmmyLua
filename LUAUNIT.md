@@ -142,10 +142,13 @@ not prose — they never become part of a description.
 
 - **Gutter icons** — in `run_tests.lua` the first line runs the whole suite,
   a section title line (`--SS7`) runs that group, and an entry line runs that
-  single test file. In the suite files, every case declaration
-  (`function TestSuite:test_x()`) and every data row (`id = "..."`, in both
-  suite files and data modules) gets the same marker with **Run** and **Debug**
-  actions. A plain click on a marker that names one test runs it at once; the
+  single test file. In a suite file the **first line runs the whole file** —
+  the same FILE scope the manifest's entry line starts — and in a plain data
+  module the first line runs every suite file that builds cases from the
+  module, all of them in one tab (one process per file). Below the first
+  line, every case declaration (`function TestSuite:test_x()`) and every data
+  row (`id = "..."`, in both suite files and data modules) gets the same
+  marker with **Run** and **Debug** actions. A plain click on a marker that names one test runs it at once; the
   Run/Debug question is asked by a right click, which always opens the menu.
   A data row several suites build their cases from declares one case per
   generator. Its marker runs all of them in one tab on a plain click; the

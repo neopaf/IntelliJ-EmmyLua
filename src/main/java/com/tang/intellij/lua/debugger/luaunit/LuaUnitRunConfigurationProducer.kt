@@ -75,7 +75,30 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
             false
         }
         if (!fileInManifest) {
+            // A plain data module has no scope of its own: its first line is
+            // every test file that builds cases from the module, and the
+            // context there is all of them.
+            if (isFileStart(file, element)) {
+                val root = LuaUnitProjectRoot.of(manifest)
+                val generators = if (root != null) {
+                    LuaUnitDataSources.find(manifest, diskPath, root).map { it.file }
+                } else {
+                    emptyList()
+                }
+                if (generators.isNotEmpty()) {
+                    configuration.configureFileSet(generators)
+                    return true
+                }
+            }
             return false
+        }
+
+        // The first line of a test file is the file itself, the way the gutter
+        // marker there is: the whole file, not a case that happens to start
+        // on that line.
+        if (isFileStart(file, element)) {
+            configuration.configureFile(diskPath)
+            return true
         }
 
         val caseName = LuaUnitCaseAtCaret.find(file, element)
@@ -121,6 +144,16 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
 
     private fun isManifestName(name: String): Boolean =
         LuaTestManifest.MANIFEST_NAMES.any { it == name }
+
+    /**
+     * True when [element] sits on the very first leaf of [file] — the line the
+     * file-scope marker and Alt+Enter entry belong to.
+     */
+    private fun isFileStart(file: PsiFile, element: PsiElement): Boolean {
+        val first = com.intellij.psi.util.PsiTreeUtil.getDeepestFirst(file)
+        return first.textRange.startOffset == element.textRange.startOffset &&
+                first.containingFile == element.containingFile
+    }
 }
 
 private fun LuaUnitRunConfiguration.configureScope(
@@ -133,5 +166,8 @@ private fun LuaUnitRunConfiguration.configureScope(
     scopeKind = kind
     scopeName = name
     casePattern = pattern
+    selectedCases = emptyList()
+    scopeFiles = emptyList()
+    failedCases = emptyList()
     workingDir = LuaUnitProjectRoot.of(path)?.toString() ?: workingDir
 }

@@ -74,6 +74,17 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
      */
     var selectedCases: List<String> = emptyList()
 
+    /**
+     * The files of a multi-file FILE scope: every one of them runs as its own
+     * suite process, in one tab.
+     *
+     * <p>It backs the marker on the first line of a data module: one data row
+     * is the declaration of a case of every test file that requires the module,
+     * so "the whole module" is the whole of those files. Empty for a scope of
+     * one file, which [scopePath] alone names.
+     */
+    var scopeFiles: List<String> = emptyList()
+
     /** A copy of this configuration that runs only [failedCases]. */
     fun withFailedCases(cases: Map<Path, List<String>>): LuaUnitRunConfiguration {
         val copy = clone() as LuaUnitRunConfiguration
@@ -83,6 +94,7 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         // only the first failed file and leave the others "(0)").
         copy.scopeKind = Kind.ALL
         copy.selectedCases = emptyList()
+        copy.scopeFiles = emptyList()
         copy.failedCases = cases.flatMap { (file, names) -> names.map { "$file\u0000$it" } }
         if (cases.isNotEmpty()) {
             copy.scopePath = cases.keys.first().toString()
@@ -129,6 +141,7 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         scopeName = full
         casePattern = full
         selectedCases = emptyList()
+        scopeFiles = emptyList()
         failedCases = emptyList()
         workingDir = LuaUnitProjectRoot.of(file)?.toString() ?: workingDir
         name = full
@@ -152,6 +165,7 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         scopeName = firstName
         casePattern = null
         selectedCases = targets.map { (target, caseName) -> "$target\u0000$caseName" }
+        scopeFiles = emptyList()
         failedCases = emptyList()
         workingDir = LuaUnitProjectRoot.of(file)?.toString() ?: workingDir
         name = if (targets.size == 1) firstName else "$firstName (+${targets.size - 1})"
@@ -168,6 +182,9 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         scopeName = suite
         val escaped = suite.replace("%", "%%")
         casePattern = "^$escaped%."
+        selectedCases = emptyList()
+        scopeFiles = emptyList()
+        failedCases = emptyList()
         workingDir = LuaUnitProjectRoot.of(file)?.toString() ?: workingDir
         name = suite
     }
@@ -178,6 +195,9 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         scopeKind = Kind.SECTION
         scopeName = section
         casePattern = null
+        selectedCases = emptyList()
+        scopeFiles = emptyList()
+        failedCases = emptyList()
         workingDir = LuaUnitProjectRoot.of(manifest)?.toString() ?: workingDir
         name = section
     }
@@ -188,6 +208,9 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         scopeKind = Kind.FILE
         scopeName = null
         casePattern = null
+        selectedCases = emptyList()
+        scopeFiles = emptyList()
+        failedCases = emptyList()
         workingDir = LuaUnitProjectRoot.of(file)?.toString() ?: workingDir
         // The configuration is named the way the tree shows the file: its
         // path from the project root.
@@ -202,6 +225,35 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         } else {
             file.fileName.toString()
         }
+    }
+
+    /**
+     * Points this configuration at a set of test files: each of them runs as a
+     * whole, as its own suite process, in one tab.
+     *
+     * <p>This is "all the tests of these files" — the run the first line of a
+     * data module stands for: every test file that builds cases from the module
+     * runs in full, exactly as if each of them was started from the manifest.
+     */
+    fun configureFileSet(files: List<Path>) {
+        val distinct = files.distinctBy { it.toAbsolutePath().normalize() }
+        if (distinct.isEmpty()) {
+            return
+        }
+        if (distinct.size == 1) {
+            configureFile(distinct.first())
+            return
+        }
+        val first = distinct.first()
+        scopePath = first.toString()
+        scopeKind = Kind.FILE
+        scopeName = null
+        casePattern = null
+        selectedCases = emptyList()
+        failedCases = emptyList()
+        scopeFiles = distinct.map { it.toAbsolutePath().normalize().toString() }
+        workingDir = LuaUnitProjectRoot.of(first)?.toString() ?: workingDir
+        name = distinct.joinToString(" + ") { it.fileName.toString() }
     }
 
     /** Absolute path of the file or the manifest the entry starts from. */
@@ -243,6 +295,12 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
         if (scope == null || !scope.toFile().exists()) {
             throw RuntimeConfigurationError("The test file or manifest does not exist: ${scopePath ?: ""}")
         }
+        for (file in scopeFiles) {
+            val path = File(expandMacros(file))
+            if (!path.exists()) {
+                throw RuntimeConfigurationError("The test file does not exist: $file")
+            }
+        }
         when (scopeKind) {
             Kind.CASE -> {
                 if (scopeName.isNullOrBlank()) {
@@ -278,6 +336,13 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
             case.setAttribute("name", entry.substringAfter('\u0000'))
             element.addContent(case)
         }
+        // The files of a multi-file FILE scope: one child per file.
+        element.removeChildren("scopeFileEntry")
+        for (file in scopeFiles) {
+            val child = Element("scopeFileEntry")
+            child.setAttribute("path", file)
+            element.addContent(child)
+        }
         envs.writeExternal(element)
     }
 
@@ -302,6 +367,7 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
             val name = child.getAttributeValue("name") ?: return@mapNotNull null
             "$file\u0000$name"
         }
+        scopeFiles = element.getChildren("scopeFileEntry").mapNotNull { it.getAttributeValue("path") }
         envs = EnvironmentVariablesData.readExternal(element)
     }
 
