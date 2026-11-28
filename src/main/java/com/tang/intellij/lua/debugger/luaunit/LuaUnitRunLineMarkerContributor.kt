@@ -154,7 +154,23 @@ class LuaUnitRunLineMarkerContributor : LineMarkerProvider {
             false
         }
         if (!inManifest) {
+            // The first line of a plain data module stands for every test file
+            // that builds cases from it: the whole of each of them.
+            if (isFirstLeaf(element)) {
+                val data = dataFileInfo(element, manifest, diskPath)
+                if (data != null) {
+                    return data
+                }
+            }
             return dataEntryInfo(element, manifest, diskPath)
+        }
+
+        // The first line of a test file runs the whole file — the very FILE
+        // scope of the manifest's entry line. It wins over a declaration that
+        // happens to sit on that line: the first line is the file's own entry.
+        if (isFirstLeaf(element)) {
+            val cases = LuaUnitGutterStatus.casesBehind(element.project, listOf(diskPath))
+            return scopeInfo("Run all tests of ${diskPath.fileName}", cases) { it.configureFile(diskPath) }
         }
 
         // The declaration of the suite itself ("SomeSuite = {}"): its line
@@ -515,6 +531,29 @@ class LuaUnitRunLineMarkerContributor : LineMarkerProvider {
             // them — the marker names every case in its menu and tooltip.
             singleRun
         )
+    }
+
+    /**
+     * A marker on the first line of a plain data module: the module declares no
+     * cases of its own, every test file that requires it builds cases from its
+     * rows. The whole module is therefore the whole of those files, and the
+     * marker runs them all in one tab.
+     */
+    private fun dataFileInfo(
+        element: PsiElement,
+        manifest: java.nio.file.Path,
+        dataFile: java.nio.file.Path
+    ): Marker? {
+        val root = LuaUnitProjectRoot.of(manifest) ?: return null
+        val generators = LuaUnitDataSources.find(manifest, dataFile, root)
+            .map { it.file }
+            .distinctBy { it.toAbsolutePath().normalize() }
+        if (generators.isEmpty()) {
+            return null
+        }
+        val cases = LuaUnitGutterStatus.casesBehind(element.project, generators)
+        val names = generators.joinToString(" + ") { it.fileName.toString() }
+        return scopeInfo("Run all tests of $names", cases) { it.configureFileSet(generators) }
     }
 
     /** Runs every case a data row declares: one process per generator file. */

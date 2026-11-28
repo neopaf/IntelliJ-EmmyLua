@@ -88,7 +88,11 @@ class LuaUnitSettingsEditor(private val project: Project) : SettingsEditor<LuaUn
         scope.text = when (configuration.scopeKind) {
             LuaUnitRunConfiguration.Kind.ALL -> "all tests of the manifest"
             LuaUnitRunConfiguration.Kind.SECTION -> "section: ${configuration.scopeName ?: ""}"
-            LuaUnitRunConfiguration.Kind.FILE -> "file: ${configuration.scopeFile?.fileName ?: ""}"
+            LuaUnitRunConfiguration.Kind.FILE -> if (configuration.scopeFiles.size > 1) {
+                "files: " + configuration.scopeFiles.joinToString(", ") { java.nio.file.Path.of(it).fileName.toString() }
+            } else {
+                "file: ${configuration.scopeFile?.fileName ?: ""}"
+            }
             LuaUnitRunConfiguration.Kind.CASE -> "case: ${configuration.scopeName ?: ""}"
         }
         // A case run without a pattern executes the whole file, which is never

@@ -168,6 +168,7 @@ object LuaUnitRunConfigurations {
             configuration.scopeKind == template.scopeKind &&
                     configuration.scopeFile == template.scopeFile &&
                     configuration.scopeName == template.scopeName &&
+                    configuration.scopeFiles == template.scopeFiles &&
                     configuration.selectedCases == template.selectedCases
         }
         if (existing != null) {
@@ -175,6 +176,7 @@ object LuaUnitRunConfigurations {
                 configuration.casePattern = template.casePattern
                 configuration.workingDir = template.workingDir
                 configuration.selectedCases = template.selectedCases
+                configuration.scopeFiles = template.scopeFiles
             }
             return existing
         }

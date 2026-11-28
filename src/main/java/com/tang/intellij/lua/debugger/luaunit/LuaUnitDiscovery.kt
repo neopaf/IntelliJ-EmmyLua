@@ -43,7 +43,21 @@ class LuaUnitDiscovery(private val configuration: LuaUnitRunConfiguration) {
 
         val files: List<Pair<String, Path>> = when (configuration.scopeKind) {
             LuaUnitRunConfiguration.Kind.FILE, LuaUnitRunConfiguration.Kind.CASE ->
-                listOf("" to scope)
+                // A multi-file FILE scope (the first line of a data module):
+                // every generator file is discovered and runs on its own.
+                if (configuration.scopeKind == LuaUnitRunConfiguration.Kind.FILE &&
+                    configuration.scopeFiles.size > 1
+                ) {
+                    configuration.scopeFiles.mapNotNull { entry ->
+                        try {
+                            "" to Path.of(entry)
+                        } catch (e: Exception) {
+                            null
+                        }
+                    }
+                } else {
+                    listOf("" to scope)
+                }
             else -> {
                 val groups = LuaTestManifest.groups(manifest)
                 // A data-row run names the exact cases: only the files that
