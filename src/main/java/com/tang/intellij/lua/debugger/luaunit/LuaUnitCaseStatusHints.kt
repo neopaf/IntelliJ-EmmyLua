@@ -207,7 +207,7 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
                 parts.add(item.first.label + ": " to normal())
                 parts.add(statusText(item.second) to statusColor(item.second))
             }
-            return StatusPresentation(parts)
+            return StatusPresentation(parts, LuaUnitInlayText.baseline(editor))
         }
 
         private fun tooltip(
@@ -261,7 +261,9 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
 
     /** One status line: coloured parts drawn side by side. */
     private class StatusPresentation(
-        private val parts: List<Pair<String, Color>>
+        private val parts: List<Pair<String, Color>>,
+        /** The line's own baseline, the one the platform draws the code at. */
+        private val lineBaseline: Int = 0
     ) : BasePresentation() {
 
         private val font = JBFont.label()
@@ -277,7 +279,7 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
             val oldFont = g.font
             val oldColor = g.color
             g.font = font
-            val baseline = (height - metrics.height) / 2 + metrics.ascent
+            val baseline = LuaUnitInlayText.baseline(metrics, height, lineBaseline)
             var x = 0
             for ((text, color) in parts) {
                 g.color = color

@@ -246,6 +246,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     // An inline hint is given the whole height of the line and
                     // must centre itself in it, not in its own smaller box.
                     if (top) 0 else editor.lineHeight,
+                    if (top) 0 else LuaUnitInlayText.baseline(editor),
                     indentWidth,
                     if (top) "-- " else " -- ",
                     if (parts == null) site.text else "",
@@ -542,6 +543,13 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         private val icon: javax.swing.Icon,
         private val font: java.awt.Font,
         private val rowHeight: Int = 0,
+        /**
+         * The line's own baseline, taken from the editor: the platform draws
+         * the text of the line at it, and a hint that computes its own from
+         * the font metrics sits a couple of pixels above in 2026.2, where the
+         * line keeps a leading the metrics do not know about.
+         */
+        private val lineBaseline: Int = 0,
         private val indent: Int = 0,
         private val prefix: String = " -- ",
         private val label: String,
@@ -618,7 +626,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         ) {
             val oldColor = g.color
             val oldFont = g.font
-            val baseline = (boxHeight - metrics.height) / 2 + metrics.ascent
+            val baseline = LuaUnitInlayText.baseline(metrics, boxHeight, lineBaseline)
             g.color = prefixColor
             g.font = font
             g.drawString(prefix, indent, baseline)
