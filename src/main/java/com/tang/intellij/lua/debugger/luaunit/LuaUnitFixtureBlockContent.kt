@@ -281,7 +281,7 @@ internal class Renderer(
     }
 
     private fun baseline(targetRegion: Rectangle, row: Int): Int =
-        targetRegion.y + row * lineHeight + metrics.ascent
+        targetRegion.y + row * lineHeight + LuaUnitInlayText.baseline(editor)
 
     /** The link under the block-relative [x], [y], or null. */
     fun partAt(x: Int, y: Int): Part? {
