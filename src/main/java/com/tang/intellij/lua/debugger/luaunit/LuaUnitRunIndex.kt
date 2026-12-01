@@ -275,7 +275,7 @@ class LuaUnitRunIndex(private val project: Project) :
             return false
         }
         val expanded = com.intellij.openapi.components.PathMacroManager.getInstance(project)
-            .expandPath(path)
+            .expandPath(path) ?: return true
         // A macro with no value yet (the state loads before the project knows
         // its paths) says nothing about the file: such a record is kept.
         if (expanded.contains('$')) {
