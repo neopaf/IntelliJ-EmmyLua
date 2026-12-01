@@ -23,6 +23,13 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
 import com.intellij.util.xmlb.annotations.Transient
 
 /**
@@ -181,12 +188,17 @@ class LuaUnitRunIndex(private val project: Project) :
         }
         directoryCache = null
         lineCache = emptyMap()
+        // The records were stored by another session, maybe in another
+        // checkout: the files of a branch that is not checked out any more are
+        // not in this one, and their fixtures would colour the tree.
+        pruneMissing()
     }
 
     /**
      * Merges the cases of a finished run into the map: a case that ran again
      * replaces its previous record (the newest result wins), the rest stay.
      */
+    @Synchronized
     fun publish(results: Collection<CaseResult>) {
         if (results.isEmpty()) {
             return
@@ -221,9 +233,55 @@ class LuaUnitRunIndex(private val project: Project) :
         state.lastRun = System.currentTimeMillis()
         directoryCache = null
         lineCache = emptyMap()
+        // A run of one file says nothing about the files of another checkout:
+        // their records would keep colouring fixtures the tree still shows.
+        pruneMissing()
         // The workspace is saved by the platform on its own schedule; saving
         // here meant serialising hundreds of case records (with their messages)
         // right in the middle of the run's completion.
+    }
+
+    /**
+     * Drops the records of cases whose files are gone.
+     *
+     * <p>A record describes the checkout it was produced in, and that checkout
+     * may be long gone: a branch switch or a plain delete leaves runs behind
+     * for files the project does not have, and the fixtures they opened and the
+     * directories above those fixtures keep the colour of a failure that is not
+     * in the tree (see [buildDirectoryCache]).
+     *
+     * <p>A case is kept when the file it ran from or the file it is declared in
+     * still exists; a record of a whole file hangs on that file alone. Returns
+     * true when something was dropped, so the caller can repaint.
+     */
+    @Synchronized
+    fun pruneMissing(): Boolean {
+        val kept = state.cases.filter { exists(it.testFile) || exists(it.declarationFile) }
+        if (kept.size == state.cases.size) {
+            return false
+        }
+        // Replaced, never cleared in place: the tree reads the list from the
+        // EDT while a run publishes from its own thread, and a reader must see
+        // either the old list or the new one.
+        state.cases = ArrayList(kept)
+        directoryCache = null
+        lineCache = emptyMap()
+        return true
+    }
+
+    /** True when [path] is a file or a directory of the checkout. */
+    private fun exists(path: String): Boolean {
+        if (path.isEmpty()) {
+            return false
+        }
+        val expanded = com.intellij.openapi.components.PathMacroManager.getInstance(project)
+            .expandPath(path)
+        // A macro with no value yet (the state loads before the project knows
+        // its paths) says nothing about the file: such a record is kept.
+        if (expanded.contains('$')) {
+            return true
+        }
+        return java.io.File(FileUtil.toCanonicalPath(expanded)).exists()
     }
 
     /** True when the file declares cases of some run (nothing to show otherwise). */
@@ -293,6 +351,24 @@ class LuaUnitRunIndex(private val project: Project) :
     fun watchEdits() {
         com.intellij.openapi.editor.EditorFactory.getInstance().getEventMulticaster()
             .addDocumentListener(editListener, project)
+        // A delete and a branch switch are not edits: the files the records
+        // speak about disappear without a single character of a document
+        // changing, so the records have to be told about it separately.
+        project.messageBus.connect(this).subscribe(
+            VirtualFileManager.VFS_CHANGES,
+            object : BulkFileListener {
+                override fun after(events: MutableList<out VFileEvent>) {
+                    val gone = events.any {
+                        it is VFileDeleteEvent ||
+                            it is VFileMoveEvent ||
+                            (it is VFilePropertyChangeEvent && it.propertyName == VirtualFile.PROP_NAME)
+                    }
+                    if (gone && pruneMissing()) {
+                        LuaUnitHighlights.refresh(project, "files of the records are gone")
+                    }
+                }
+            }
+        )
     }
 
     override fun dispose() {

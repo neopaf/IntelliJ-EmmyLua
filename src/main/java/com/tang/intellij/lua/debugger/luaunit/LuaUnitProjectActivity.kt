@@ -34,6 +34,11 @@ class LuaUnitProjectActivity : ProjectActivity {
         // project is up.
         LuaUnitFixtureBlockInlays.ensureSubscribed(project)
         LuaUnitRunIndex.getInstance(project).watchEdits()
+        // The records of the previous session may describe another checkout: a
+        // branch switched between the sessions leaves files this one has not,
+        // and their fixtures would colour the tree. The state is loaded before
+        // the project knows its own path macros, so the prune waits for here.
+        LuaUnitRunIndex.getInstance(project).pruneMissing()
         LuaUnitHighlights.refresh(project, "project opened")
 
         val runManager = RunManager.getInstance(project)
