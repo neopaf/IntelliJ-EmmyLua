@@ -104,9 +104,10 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
         val rest = items.drop(MAX_SHOWN)
         val html = StringBuilder("<html><body style='margin:0'>")
         fun link(href: String, text: String, color: Color) {
-            html.append("<a href=\"").append(href).append("\" style=\"color:#")
+            html.append("<a href=\"").append(href)
+                .append("\" style=\"color:#")
                 .append(String.format("%06X", color.rgb and 0xFFFFFF))
-                .append("\">").append(escape(text)).append("</a>")
+                .append(";text-decoration:underline\">").append(escape(text)).append("</a>")
         }
         // The muted part in front of a name: the shortest tail of the file's
         // directories that tells the case apart from its neighbours. It is a
@@ -117,11 +118,19 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
             if (index > 0) {
                 html.append(", ")
             }
+            // The muted parts are links too: a click anywhere on the entry
+            // opens the case (or the setUp) it names.
             if (prefixes[index].isNotEmpty()) {
-                html.append("<span style=\"color:#").append(muted).append("\">")
-                    .append(escape(prefixes[index])).append("</span>")
+                link("t$index", prefixes[index], Color(muted.toInt(16)))
+                html.append(" ")
             }
             link("t$index", item.text, if (item.test.failed) FAILED_COLOR else PASSED_COLOR)
+            // A setUp is named the same in every suite: the file it belongs to
+            // goes grey after the link, as in the chooser.
+            if (item.test.setup) {
+                html.append(" ")
+                link("t$index", item.location.substringAfterLast('/'), Color(muted.toInt(16)))
+            }
         }
         if (rest.isNotEmpty()) {
             if (shown.isNotEmpty()) {
@@ -141,7 +150,7 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
             }
             val href = event.description ?: return@addHyperlinkListener
             if (href == "more") {
-                showMore(project, pane, rest)
+                showAll(project, pane, rest)
                 return@addHyperlinkListener
             }
             val index = href.removePrefix("t").toIntOrNull() ?: return@addHyperlinkListener
@@ -181,11 +190,23 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
      */
     private fun itemsOf(project: Project, tests: List<LuaUnitRunIndex.CaseResult>): List<Item> {
         val shared = tests.groupingBy { it.testFile + "\u0000" + it.displayName }.eachCount()
+        // A `setUp` is named the same in every suite: its own name alone would
+        // print `setUp` for every table of the file. The record is named by the
+        // method it stands for; the file it belongs to is shown grey beside it.
         val seen = HashSet<String>()
         val entries = ArrayList<Triple<LuaUnitRunIndex.CaseResult, String, String>>()
         for (test in tests) {
             val suite = test.caseName.substringBeforeLast('.', "")
             val text = when {
+                test.setup -> {
+                    // The method as the code writes it (`function Suite:setUp()`):
+                    // a colon, unlike a case, which LuaUnit names with a dot.
+                    if (test.caseName.contains('.')) {
+                        test.caseName.substringBeforeLast('.') + ":" + test.caseName.substringAfterLast('.')
+                    } else {
+                        test.caseName.ifEmpty { test.displayName }
+                    }
+                }
                 (shared[test.testFile + "\u0000" + test.displayName] ?: 0) <= 1 -> test.displayName
                 suite.isEmpty() -> test.displayName
                 else -> "$suite:${test.displayName}"
@@ -272,31 +293,57 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
     }
 
     /** True when the case is still declared where the run saw it. */
-    private fun alive(test: LuaUnitRunIndex.CaseResult): Boolean {
-        // A file-level record has no declaration: it is alive as long as its
-        // file exists.
-        if (test.fileLevel) {
-            return true
-        }
-        val path = test.declarationFile.ifEmpty { test.testFile }
-        val file = LocalFileSystem.getInstance().findFileByPath(path) ?: return false
-        val document = FileDocumentManager.getInstance().getDocument(file) ?: return true
-        return LuaUnitCaseLines.declares(document, test.declarationLine, test)
-    }
+    private fun alive(test: LuaUnitRunIndex.CaseResult): Boolean =
+        LuaUnitFileCases.alive(test)
 
     private fun escape(text: String): String =
         text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     /**
+     * The tests of the file from the context menu: the same list and the same
+     * popup as the header (one case goes to its declaration at once, several
+     * ask which one), only the trigger differs.
+     */
+    internal fun showTests(
+        project: Project,
+        anchor: java.awt.Component,
+        tests: List<LuaUnitRunIndex.CaseResult>
+    ) {
+        if (tests.isEmpty()) {
+            return
+        }
+        // The entries, not the records: one data row read by two suites is a
+        // single entry, and a single entry is what the header calls one test.
+        val items = itemsOf(project, ordered(tests))
+        if (items.size == 1) {
+            openTest(project, items.first().test)
+            return
+        }
+        showAll(project, anchor, items)
+    }
+
+    /** The entries the list of [tests] has, the way the header counts them. */
+    internal fun count(project: Project, tests: List<LuaUnitRunIndex.CaseResult>): Int =
+        if (tests.isEmpty()) 0 else itemsOf(project, ordered(tests)).size
+
+    private fun ordered(tests: List<LuaUnitRunIndex.CaseResult>) = tests.sortedWith(
+        compareBy(
+            { it.declarationFile },
+            { it.declarationLine },
+            { it.caseName }
+        )
+    )
+
+    /**
      * The tests the header does not show: a popup with an incremental search
      * (the chooser builder filters by the typed text), alphabetical.
      */
-    private fun showMore(project: Project, anchor: JComponent, tests: List<Item>) {
+    private fun showAll(project: Project, anchor: java.awt.Component, tests: List<Item>) {
         val ordered = tests.sortedWith(compareBy({ it.text.lowercase() }, { it.location }))
         com.intellij.openapi.ui.popup.JBPopupFactory.getInstance()
             .createPopupChooserBuilder(ordered)
             .setTitle("Tests")
-            .setNamerForFiltering { it.test.displayName }
+            .setNamerForFiltering { "${it.text} ${it.location}" }
             .setRenderer(object : ColoredListCellRenderer<Item>() {
                 override fun customizeCellRenderer(
                     list: javax.swing.JList<out Item>,
@@ -311,8 +358,13 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
                     // itself is not repeated. Only an ambiguous name needs it.
                     // The colour comes from the palette, so the list follows
                     // the theme and the selection.
-                    if (value.ambiguous && value.folder.isNotEmpty()) {
-                        append("  ${value.folder}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                    val detail = when {
+                        value.test.setup -> value.location
+                        value.ambiguous -> value.folder
+                        else -> ""
+                    }
+                    if (detail.isNotEmpty()) {
+                        append("  $detail", SimpleTextAttributes.GRAYED_ATTRIBUTES)
                     }
                 }
             })
@@ -329,6 +381,18 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
     }
 
     companion object {
+        /** The provider has no state: one instance serves the menu too. */
+        private val shared = LuaUnitFixtureNotificationProvider()
+
+        /** The number of entries the header of the file would show. */
+        fun count(project: Project, tests: List<LuaUnitRunIndex.CaseResult>): Int =
+            shared.count(project, tests)
+
+        /** Opens a file's tests the way its header does (see [showTests]). */
+        fun show(project: Project, anchor: java.awt.Component, tests: List<LuaUnitRunIndex.CaseResult>) {
+            shared.showTests(project, anchor, tests)
+        }
+
         /** How many test links the header shows before folding the rest. */
         private const val MAX_SHOWN = 10
 

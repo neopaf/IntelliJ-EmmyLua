@@ -87,27 +87,46 @@ class LuaUnitConsoleProperties(
         val line = document.getLineNumber(element.textOffset) + 1
         val index = LuaUnitRunIndex.getInstance(project)
         val path = LuaUnitRunIndex.canonical(virtualFile.path)
-        val case = index.casesDeclaredIn(path)
-            .firstOrNull { it.failed && it.declarationLine == line } ?: return null
+        // One data row may declare cases of several suites (the same table is
+        // read by test_decode_ss7.lua and test_encode_ss7.lua): the stack of the
+        // failure names the file the case belongs to, so it picks the right
+        // one. Without the stack the first failed case of the line is taken.
+        val candidates = index.casesDeclaredIn(path)
+            .filter { it.failed && it.declarationLine == line }
+        val case = candidates.firstOrNull { candidate ->
+            val name = java.io.File(candidate.testFile).name
+            name.isNotEmpty() && stackTrace.contains(name)
+        } ?: candidates.firstOrNull() ?: return null
         if (case.generated) {
-            // A generated case failed in the body of its generator, but the
-            // user double-clicked the data row: the line that belongs to this
-            // case is the field the assertion named (`SY_SLA_2001`). A row
-            // without such a field keeps its own `id` line.
+            // The assertion may name the field it compared (`Test failed:
+            // NAME: out_id`): the double-click goes to that field of the row.
             val psiFile = com.intellij.psi.PsiManager.getInstance(project).findFile(virtualFile)
                 ?: return null
             val attribute = LuaUnitDataRows.namedFieldLine(psiFile, document, line, case.message)
-            if (attribute <= 0 || attribute == line) {
-                return null
+            if (attribute > 0 && attribute != line) {
+                return com.intellij.openapi.fileEditor.OpenFileDescriptor(
+                    project, virtualFile, attribute - 1, 0
+                )
             }
-            return com.intellij.openapi.fileEditor.OpenFileDescriptor(
-                project, virtualFile, attribute - 1, 0
-            )
+            // No field named: the hint and the double-click both stay on the
+            // line that broke, not on the row's header — the header (and the
+            // fixtures above it) is one click away, through the hint's suffix.
+            return errorNavigatable(project, case)
         }
-        if (case.errorLine <= 0) {
+        // A plain case opens the assertion that broke, even when it is a
+        // comparison and lives in a helper of the suite.
+        if (case.errorFile == case.declarationFile && case.errorLine == case.declarationLine) {
             return null
         }
-        if (case.errorFile == case.declarationFile && case.errorLine == case.declarationLine) {
+        return errorNavigatable(project, case)
+    }
+
+    /** The place the trace points at: the line that threw, when it is known. */
+    private fun errorNavigatable(
+        project: Project,
+        case: LuaUnitRunIndex.CaseResult
+    ): com.intellij.pom.Navigatable? {
+        if (case.errorLine <= 0 || case.errorFile.isEmpty()) {
             return null
         }
         val errorFile = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
@@ -136,10 +155,7 @@ class LuaUnitTestLocator : SMTestLocator {
         project: Project,
         scope: GlobalSearchScope
     ): List<Location<*>> {
-        val location = resolve(path, project)
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-            .info("getLocation protocol=$protocol path=$path resolved=${location != null}")
-        return listOfNotNull(location)
+        return listOfNotNull(resolve(path, project))
     }
 
     /** The location of a `file:line` (or a bare file) reference, or null. */

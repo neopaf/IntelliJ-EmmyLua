@@ -29,7 +29,8 @@ import javax.swing.JTextField
 
 /**
  * Settings of a LuaUnit configuration: the interpreter, the working directory,
- * the scope (manifest / section / file / case) and the process environment.
+ * what the run narrows to (the file(s) and the LuaUnit pattern of a case), and
+ * the process environment.
  *
  * <p>Most entries are created by the run configuration producer, so the fields
  * are mostly for inspection and for the manual "LuaUnit" configuration.
@@ -57,14 +58,15 @@ class LuaUnitSettingsEditor(private val project: Project) : SettingsEditor<LuaUn
     // project-aware one does not exist in 2025.3.
     @Suppress("DEPRECATION")
     private val envs = EnvironmentVariablesTextFieldWithBrowseButton()
-    // What the run actually narrows to, and the LuaUnit pattern of a case run:
-    // a configuration created from the gutter must show both, otherwise a run
-    // that executes a whole file looks exactly like a one-case run.
-    private val scope = JTextField().apply {
+    // What the run narrows to, the way the LuaUnit command line says it: the
+    // file(s) that will run and the pattern that picks the cases inside them.
+    // The two are not the same thing for a data row that feeds two suites, and
+    // a single "scope" line hid exactly that.
+    private val targetFile = JTextField().apply {
         isEditable = false
         isFocusable = false
     }
-    private val pattern = JTextField().apply {
+    private val targetPattern = JTextField().apply {
         isEditable = false
         isFocusable = false
     }
@@ -73,8 +75,8 @@ class LuaUnitSettingsEditor(private val project: Project) : SettingsEditor<LuaUn
         .addLabeledComponent("&Interpreter:", interpreter)
         .addLabeledComponent("&Working directory:", workingDir)
         .addLabeledComponent("&Test manifest:", manifest)
-        .addLabeledComponent("&Scope:", scope)
-        .addLabeledComponent("&LuaUnit pattern (case runs):", pattern)
+        .addLabeledComponent("T&est file:", targetFile)
+        .addLabeledComponent("&LuaUnit pattern:", targetPattern)
         .addLabeledComponent("&Interpreter arguments:", extraArgs)
         .addLabeledComponent("&Environment variables:", envs)
         .addComponentFillVertically(JPanel(), 0)
@@ -85,20 +87,32 @@ class LuaUnitSettingsEditor(private val project: Project) : SettingsEditor<LuaUn
         workingDir.text = configuration.workingDir ?: configuration.project.basePath ?: ""
         manifest.text = configuration.scopeFile?.let { LuaTestManifest.findManifest(it) }?.toString()
             ?: configuration.scopePath ?: ""
-        scope.text = when (configuration.scopeKind) {
-            LuaUnitRunConfiguration.Kind.ALL -> "all tests of the manifest"
-            LuaUnitRunConfiguration.Kind.SECTION -> "section: ${configuration.scopeName ?: ""}"
-            LuaUnitRunConfiguration.Kind.FILE -> if (configuration.scopeFiles.size > 1) {
-                "files: " + configuration.scopeFiles.joinToString(", ") { java.nio.file.Path.of(it).fileName.toString() }
-            } else {
-                "file: ${configuration.scopeFile?.fileName ?: ""}"
+        // The cases of a data row are the same name in two generator files: the
+        // pattern is one, the files are two. A case run is its file and its
+        // pattern; a section/file run has no pattern of its own.
+        val chosen = configuration.selectedCases
+        val chosenFiles = chosen.map { it.substringBefore('\u0000') }.distinct()
+        val chosenNames = chosen.map { it.substringAfter('\u0000') }.distinct()
+        targetFile.text = when {
+            chosenFiles.isNotEmpty() -> chosenFiles.joinToString(", ") {
+                java.nio.file.Path.of(it).fileName.toString()
             }
-            LuaUnitRunConfiguration.Kind.CASE -> "case: ${configuration.scopeName ?: ""}"
+            configuration.scopeKind == LuaUnitRunConfiguration.Kind.FILE &&
+                configuration.scopeFiles.isNotEmpty() -> configuration.scopeFiles.joinToString(", ") {
+                java.nio.file.Path.of(it).fileName.toString()
+            }
+            configuration.scopeKind == LuaUnitRunConfiguration.Kind.CASE ->
+                configuration.scopePath?.let { java.nio.file.Path.of(it).fileName.toString() } ?: ""
+            else -> ""
         }
-        // A case run without a pattern executes the whole file, which is never
-        // what the entry was created for: show it loudly.
-        pattern.text = configuration.casePattern ?: if (configuration.scopeKind == LuaUnitRunConfiguration.Kind.CASE)
-            "— not set, the whole file will run —" else ""
+        targetPattern.text = when {
+            chosenNames.size == 1 -> chosenNames.first()
+            chosenNames.size > 1 -> chosenNames.joinToString(" | ")
+            !configuration.casePattern.isNullOrEmpty() -> configuration.casePattern ?: ""
+            configuration.scopeKind == LuaUnitRunConfiguration.Kind.CASE ->
+                "— not set: the whole file will run —"
+            else -> ""
+        }
         extraArgs.text = configuration.extraArgs ?: ""
         envs.data = configuration.envs
     }

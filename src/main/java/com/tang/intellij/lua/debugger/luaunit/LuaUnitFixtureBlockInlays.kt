@@ -48,8 +48,9 @@ import java.util.WeakHashMap
  * parentheses and the commas between the elements are plain notes. A folder
  * read whole is one link and a plain count.
  *
- * <p>The blocks are built when an editor opens and rebuilt after a run (see
- * [LuaUnitHighlights.refresh]); they never walk the PSI.
+ * <p>The blocks are built when an editor opens, after a run (see
+ * [LuaUnitHighlights.refresh]) and after every edit of the file (the fixtures
+ * of a case belong to its declaration line); they never walk the PSI.
  */
 class LuaUnitFixtureBlockInlays : EditorFactoryListener {
 
@@ -68,7 +69,7 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
             com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
                 .warn("fixture inlays: ${e.message}", e)
         }
-        installMouse(editor)
+        installMouse(project, editor)
     }
 
     override fun editorReleased(event: EditorFactoryEvent) {
@@ -82,6 +83,13 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
         )
 
         private val MOUSE_INSTALLED: Key<Unit> = Key.create("luaunit.fixtures.mouse")
+
+        private val DOCUMENT_INSTALLED: Key<Unit> = Key.create("luaunit.fixtures.document")
+
+        /** The rebuild timer of every editor: edits come in bursts. */
+        private val alarms = java.util.Collections.synchronizedMap(
+            WeakHashMap<Editor, com.intellij.util.Alarm>()
+        )
 
         /** The projects whose editor manager is already listened to. */
         private val subscribed = java.util.concurrent.ConcurrentHashMap.newKeySet<Project?>()
@@ -157,6 +165,7 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
 
         private fun clear(editor: Editor) {
             blocks.remove(editor)?.forEach { inlay -> inlay.dispose() }
+            alarms.remove(editor)?.cancelAllRequests()
         }
 
         private fun rebuild(project: Project, editor: Editor) {
@@ -212,13 +221,7 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                 val offset = lineStart
                 // The block starts in the column the declaration starts in
                 // (`function`, `id = ...`): its own leading blanks are kept.
-                var firstNonBlank = lineStart
-                while (firstNonBlank < editor.document.getLineEndOffset((line - 1).coerceAtLeast(0)) &&
-                    editor.document.charsSequence[firstNonBlank].isWhitespace()
-                ) {
-                    firstNonBlank++
-                }
-                val indent = editor.document.charsSequence.subSequence(lineStart, firstNonBlank).toString()
+                val indent = lineIndent(editor, line)
                 val renderer = Renderer(editor, parts, first.displayName, indent)
                 val inlay = editor.inlayModel.addBlockElement(offset, true, true, 0, renderer)
                 if (inlay != null) {
@@ -226,16 +229,14 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                 }
             }
             blocks[editor] = inlays
-            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-                "fixtures blocks ${file.name}: ${inlays.size} of ${byLine.size} lines"
-            )
             // A rebuild may be the first time the editor is seen (the results
             // arrived after the editor was created): the mouse has to be
             // installed here too, not only in editorCreated.
-            installMouse(editor)
+            installMouse(project, editor)
         }
 
-        private fun installMouse(editor: Editor) {
+        private fun installMouse(project: Project, editor: Editor) {
+            installDocument(project, editor)
             if (editor.getUserData(MOUSE_INSTALLED) != null) {
                 return
             }
@@ -261,6 +262,35 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
             })
         }
 
+        /**
+         * Rebuilds the blocks as the file is edited. The fixtures of a case
+         * belong to its declaration line: an edit of that line (its indent, its
+         * text) must move or drop the block at once, not after the file is
+         * reopened, and an undo brings it back the same way.
+         */
+        private fun installDocument(project: Project, editor: Editor) {
+            if (editor.getUserData(DOCUMENT_INSTALLED) != null) {
+                return
+            }
+            editor.putUserData(DOCUMENT_INSTALLED, Unit)
+            editor.document.addDocumentListener(object : com.intellij.openapi.editor.event.DocumentListener {
+                override fun documentChanged(event: com.intellij.openapi.editor.event.DocumentEvent) {
+                    if (LuaUnitHighlights.isRunning()) {
+                        return
+                    }
+                    val alarm = alarms[editor] ?: com.intellij.util.Alarm(
+                        com.intellij.util.Alarm.ThreadToUse.SWING_THREAD
+                    ).also { alarms[editor] = it }
+                    alarm.cancelAllRequests()
+                    alarm.addRequest({
+                        if (!editor.isDisposed) {
+                            rebuild(project, editor)
+                        }
+                    }, 200)
+                }
+            })
+        }
+
         /** Opens the link under [point]; one physical click, one action. */
         private fun handleClick(editor: Editor, point: Point) {
             val now = System.currentTimeMillis()
@@ -268,8 +298,6 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                 return
             }
             val part = hit(editor, point)
-            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-                .info("fixture click x=${point.x} y=${point.y} hit=${part?.label}")
             if (part == null) {
                 return
             }
@@ -297,12 +325,18 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
         }
 
         /** Opens the only [paths] file, or offers the list of them. */
-        private fun openPaths(editor: Editor, paths: List<String>) {
+        fun openPaths(editor: Editor, paths: List<String>) {
             val project = editor.project ?: return
             // The popup is alphabetical: a directory of rows is easier to scan
             // by name than in the order the case happened to open the files.
             val ordered = paths.sortedWith(compareBy({ java.io.File(it).name.lowercase() }, { it }))
-            val files = ordered.mapNotNull { LocalFileSystem.getInstance().findFileByPath(it) }
+            // A fixture path is what the runner reported, and the VFS may not
+            // know it yet (the file was created outside the IDE): the disk is
+            // the last word, not the cached file list.
+            val files = ordered.mapNotNull {
+                LocalFileSystem.getInstance().findFileByPath(it)
+                    ?: LocalFileSystem.getInstance().refreshAndFindFileByIoFile(java.io.File(it))
+            }
             when (files.size) {
                 0 -> return
                 1 -> com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)

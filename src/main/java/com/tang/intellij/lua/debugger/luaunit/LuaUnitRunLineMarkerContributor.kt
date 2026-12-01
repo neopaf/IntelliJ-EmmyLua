@@ -493,9 +493,9 @@ class LuaUnitRunLineMarkerContributor : LineMarkerProvider {
         } else {
             LuaUnitGutterStatus.suffixOf(latest)
         }
-        // One Run/Debug pair per generator, labelled by the generator's file
-        // (its leading "test_" says nothing here) and separated by a rule,
-        // the way the platform separates unrelated actions.
+        // One Run/Debug/Modify block per generator, labelled by the
+        // generator's file (its leading "test_" says nothing here); a rule
+        // after every block keeps them apart, the way the platform does.
         val actions = ArrayList<AnAction>()
         // A row that feeds several suites has one run of its own: all the
         // cases it declares, in one tab. A plain click runs exactly that.
@@ -503,13 +503,11 @@ class LuaUnitRunLineMarkerContributor : LineMarkerProvider {
         if (runAll != null) {
             actions.add(runAll)
             actions.add(dataCasesAction(element, expected, true))
+            actions.add(modifyDataCasesAction(element, expected))
             actions.add(com.intellij.openapi.actionSystem.Separator.create())
         }
         var singleRun: AnAction? = runAll
         for ((index, generator) in generators.withIndex()) {
-            if (index > 0) {
-                actions.add(com.intellij.openapi.actionSystem.Separator.create())
-            }
             // The label keeps the file's "_" — the action text is stored
             // without mnemonic parsing below, so it is not eaten.
             val pair = if (generators.size == 1) null
@@ -518,6 +516,11 @@ class LuaUnitRunLineMarkerContributor : LineMarkerProvider {
             actions.add(run)
             actions.add(dataAction(element, generator, id, pair, true))
             actions.add(modifyAction(element, generator, id, pair))
+            // One rule between every two blocks: 123 | 456 | 789. The block
+            // of all cases already ends with its own rule above.
+            if (index < generators.lastIndex) {
+                actions.add(com.intellij.openapi.actionSystem.Separator.create())
+            }
             if (generators.size == 1) {
                 singleRun = run
             }
@@ -554,6 +557,32 @@ class LuaUnitRunLineMarkerContributor : LineMarkerProvider {
         val cases = LuaUnitGutterStatus.casesBehind(element.project, generators)
         val names = generators.joinToString(" + ") { it.fileName.toString() }
         return scopeInfo("Run all tests of $names", cases) { it.configureFileSet(generators) }
+    }
+
+    /**
+     * The settings of the run that covers every case of the row: the first
+     * block is a run of its own, so it gets its own Modify, the way every
+     * generator's block does.
+     */
+    private fun modifyDataCasesAction(
+        element: PsiElement,
+        expected: List<LuaUnitLineCases.ExpectedCase>
+    ): AnAction {
+        val text = "Modify Run Configuration (all ${expected.size} cases)..."
+        return object : AnAction(text, text, AllIcons.General.GearPlain) {
+            init {
+                templatePresentation.setText(text, false)
+            }
+
+            override fun actionPerformed(event: AnActionEvent) {
+                val project = event.project ?: return
+                val factory = LuaUnitConfigurationType.getInstance().configurationFactories.first()
+                val template = factory.createTemplateConfiguration(project) as? LuaUnitRunConfiguration
+                    ?: return
+                template.configureDataCases(expected.map { case -> case.file to case.caseName })
+                LuaUnitRunConfigurations.openSettings(project, template, event)
+            }
+        }
     }
 
     /** Runs every case a data row declares: one process per generator file. */

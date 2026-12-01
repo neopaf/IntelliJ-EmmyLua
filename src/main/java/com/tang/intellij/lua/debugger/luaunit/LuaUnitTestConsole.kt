@@ -494,26 +494,7 @@ class LuaUnitTestConsole(
         if (line == null) {
             return
         }
-        if (final) {
-            // Diagnostic: the exact state of every node when the verdict is
-            // written, to see where a verdict does not match the events.
-            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-                caseProxies.values.joinToString(
-                    prefix = "status nodes: ", separator = " | "
-                ) { proxy ->
-                    val state = when {
-                        proxy.isIgnored -> "ignored"
-                        proxy.isDefect -> "defect"
-                        finishedCases.contains(proxy) -> "passed"
-                        else -> "running"
-                    }
-                    "${proxy.name.takeLast(40)}=$state"
-                }
-            )
-        }
         val summary = summaryLine(passed, failed, ignoredCount, millis)
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-            .info("status line: '$summary' running=$running final=$final line=true")
         if (!final) {
             // While the run goes on there is no verdict yet: no icon, no
             // status — only the live counters, the way a JUnit line ticks.
@@ -737,8 +718,6 @@ class LuaUnitTestConsole(
                 suiteNode.setLocator(LuaUnitTestLocator())
                 // The node shows the file's own name with its counter: the
                 // section already says which directory it lives in.
-                com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-                    .info("tree suite=${suite.key.takeLast(45)} cases=${suite.cases.size}")
                 groupLabels[suiteNode] = suite.file.fileName.toString()
                 // Cmd+C on the node copies the file's path from the project
                 // root (the display name already is one), never a drag URL
@@ -1054,10 +1033,11 @@ class LuaUnitTestConsole(
         failure: LuaUnitProtocol.Failure?,
         fixtures: List<String>
     ) {
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-            "applyCaseFinished name=${name.takeLast(45)} suite=${suite.key.takeLast(45)} " +
-                "failure=${failure?.message?.take(60)} defectBefore=${node.isDefect}"
-        )
+        // The case's own fixtures, in canonical form, and the one the
+        // expected value was read from (if any). Found once: the comparison
+        // panel and the run index use the same answer.
+        val caseFixtures = fixtures.mapNotNull { resolveFixture(it) }.distinct().toMutableList()
+        val fixturePath = fixturePathOf(failure, caseFixtures)
         if (failure != null) {
             // Fixtures are not printed into the case's output any more: the
             // list duplicated the fixtures the editor already shows (code
@@ -1088,7 +1068,38 @@ class LuaUnitTestConsole(
                 // The comparison state prints the message, the diff and then
                 // the traceback it was given: handing the trace over keeps that
                 // order. Printing it separately put it before the message.
-                node.setTestComparisonFailed(shortMessage(failure.message), trace, failure.actual, failure.expected)
+                //
+                // The fixture the expected value was read from is handed to the
+                // platform as the expected file: its own comparison panel then
+                // opens that file as the Expected side, the same way the inlay
+                // hint does (see LuaUnitFailureInlayHints).
+                // The message no longer carries LuaUnit's own
+                // `expected: X, actual: Y` (the values come from the markers
+                // and the panel shows the diff), so the output keeps them here,
+                // the way a LuaUnit report reads.
+                // The trace of a comparison may still carry the values (the
+                // framework cuts them by the marker sections, not always): only
+                // the frames are kept, they are what the output lacks.
+                val frames = trace?.let { text ->
+                    val at = text.indexOf("stack traceback:")
+                    if (at >= 0) text.substring(at) else null
+                }
+                val values = buildString {
+                    append("expected: ").append(failure.expected).append('\n')
+                    append("actual: ").append(failure.actual)
+                    if (!frames.isNullOrEmpty()) {
+                        append('\n').append(frames)
+                    }
+                }
+                node.setTestComparisonFailed(
+                    shortMessage(failure.message),
+                    values,
+                    LuaUnitFixtureMatch.renderLike(fixturePath, failure.actual) ?: failure.actual,
+                    failure.expected,
+                    null,
+                    fixturePath,
+                    false
+                )
             } else {
                 node.setTestFailed(failure.message, trace, failure.isError)
             }
@@ -1132,7 +1143,21 @@ class LuaUnitTestConsole(
         // The editor integrations (code vision, the fixture panel, the project
         // view) read this map after the run; it is filled per case so a partial
         // run keeps the records of the cases it did not touch.
-        rememberCaseResult(suite, name, failure, fixtures)
+        rememberCaseResult(suite, name, failure, caseFixtures, fixturePath)
+    }
+
+    /**
+     * The fixture the expected value of a table comparison was read from: one
+     * exact match among the files the case itself opened, or nothing.
+     */
+    private fun fixturePathOf(
+        failure: LuaUnitProtocol.Failure?,
+        fixtures: List<String>
+    ): String? {
+        if (failure?.expected == null || failure.actual == null) {
+            return null
+        }
+        return LuaUnitFixtureMatch.find(fixtures, failure.expected)
     }
 
     /**
@@ -1176,7 +1201,8 @@ class LuaUnitTestConsole(
         suite: LuaUnitSuite,
         name: String,
         failure: LuaUnitProtocol.Failure?,
-        fixtures: List<String>
+        fixtures: List<String>,
+        fixturePath: String?
     ) {
         // A file may keep an old copy of a test under `--[[ ... ]]` next to the
         // one that really runs; both carry the same LuaUnit name. The run's
@@ -1209,8 +1235,10 @@ class LuaUnitTestConsole(
         // or a file taken out of the test's own reading, would keep a stale
         // fixture visible in its block. The list of one case lives in memory
         // per case (see [runResults]) and replaces the previous one whole.
-        result.fixtures = fixtures.mapNotNull { resolveFixture(it) }
-            .distinct().toMutableList()
+        result.fixtures = fixtures.toMutableList()
+        // The fixture the expected value was read from: found once, by the
+        // caller, when the comparison panel was set up.
+        result.fixturePath = fixturePath
         // The failing line of the trace is the assertion the test wrote, not
         // the declaration of the case: the editor marks that line and shows
         // the message there.
@@ -1221,13 +1249,13 @@ class LuaUnitTestConsole(
         result.expected = null
         result.actual = null
         if (failure != null) {
-            // The record is stored in the workspace file: a table comparison
-            // carries two whole JSON documents, and a state that big takes
-            // long to save (and cannot even be written to the test history).
-            // The editor only needs the beginning of each value.
-            result.message = limit(failure.message)
-            result.expected = failure.expected?.let { limit(it) }
-            result.actual = failure.actual?.let { limit(it) }
+            // The values are not stored in the workspace file (see the
+            // @Transient fields of CaseResult): they live in memory for this
+            // session, whole, so the diff shows the real difference instead of
+            // the first 4000 characters.
+            result.message = failure.message
+            result.expected = failure.expected
+            result.actual = failure.actual
             failureSite(failure, result.declarationFile)?.let { (file, line) ->
                 result.errorFile = file
                 result.errorLine = line
@@ -1320,9 +1348,9 @@ class LuaUnitTestConsole(
         val result = fileRecord(suite)
         result.failed = true
         result.comparison = failure.expected != null && failure.actual != null
-        result.message = limit(failure.message)
-        result.expected = failure.expected?.let { limit(it) }
-        result.actual = failure.actual?.let { limit(it) }
+        result.message = failure.message
+        result.expected = failure.expected
+        result.actual = failure.actual
         // The traceback names the line of the file that threw (a plain script
         // runs on load, so there is no case to carry the place). The first
         // line is the fallback: a failure without a trace names no better
@@ -1447,10 +1475,7 @@ class LuaUnitTestConsole(
             val log = com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
             val started = System.currentTimeMillis()
             LuaUnitRunIndex.getInstance(project).publish(results)
-            log.info(
-                "publish: ${results.size} results in ${System.currentTimeMillis() - started} ms; " +
-                    results.take(6).joinToString { "${it.caseName}=${it.fixtures.size}" }
-            )
+            log.info("publish: ${results.size} results")
             // The code vision, the inlay hints and the fixture panels are
             // cached per editor and know nothing about the index: each of them
             // is invalidated explicitly, or the marks keep the previous run's
@@ -1467,7 +1492,12 @@ class LuaUnitTestConsole(
         // shows the same project-relative paths a run prints — see
         // [LuaUnitPaths] — so both executors read the same and the hyperlink
         // filter resolves every frame.
-        val shown = LuaUnitPaths.normalize(configuration.project, text)
+        // The reporter prints the error of a failed assertion whole, and that
+        // text carries the block with the two compared values: the block is
+        // carried by the failure of the protocol (the IDE shows it in the
+        // diff), so it is cut out of the output — the user sees the message,
+        // not the markers.
+        val shown = markers.filter(LuaUnitPaths.normalize(configuration.project, text))
         val suiteKey = suite.key
         synchronized(lock) {
             nowOrDefer { appendOutputNow(suiteKey, caseName, shown, error) }
@@ -1489,6 +1519,45 @@ class LuaUnitTestConsole(
             }
         }
     }
+
+    /**
+     * Cuts the `@@EMLUA_LUAUNIT_EXPECTED@@ … @@EMLUA_LUAUNIT_END@@` block out of
+     * the reporter's output: the values are shown by the failure itself (the
+     * diff panel, the editor hint), and the block would read as noise.
+     *
+     * <p>The output comes in chunks that may split a line, so a line is cut
+     * only when it is complete.
+     */
+    private class MarkerFilter {
+        private var inside = false
+
+        fun filter(chunk: String): String {
+            // The output arrives line by line (the converter appends the
+            // newline): a piece without one is passed as it is, never held —
+            // a held tail would be printed with the next case's output.
+            val out = StringBuilder()
+            var start = 0
+            while (true) {
+                val newline = chunk.indexOf('\n', start)
+                if (newline < 0) {
+                    if (!inside && start < chunk.length) {
+                        out.append(chunk, start, chunk.length)
+                    }
+                    break
+                }
+                val line = chunk.substring(start, newline + 1)
+                start = newline + 1
+                when {
+                    line.contains(LuaUnitProtocol.EXPECTED) -> inside = true
+                    line.contains("@@EMLUA_LUAUNIT_END@@") -> inside = false
+                    !inside -> out.append(line)
+                }
+            }
+            return out.toString()
+        }
+    }
+
+    private val markers = MarkerFilter()
 
     /** The node-taking half of [onOutput]: the text belongs to the node of its
       * case (or of its file), and the console of the tree prints it when that
@@ -1516,12 +1585,6 @@ class LuaUnitTestConsole(
             return
         }
         proxy.setFinished()
-        // Telemetry for the "dot on a green file node" hunt: what the node
-        // answers right after its finish.
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-            "suite finish state: file=${suite.key.takeLast(45)} leaf=${proxy.isLeaf} " +
-                "empty=${proxy.isEmptySuite} defect=${proxy.isDefect} ignored=${proxy.isIgnored}"
-        )
         finishedSuites++
         if (finishedSuites >= suites.size) {
             // A case that has not reported by now never will: LuaUnit never ran
@@ -1621,12 +1684,6 @@ class LuaUnitTestConsole(
         "$count $word" + (if (count == 1) "" else "s")
 
     companion object {
-        /** How much of a failure value the stored record keeps. */
-        private const val VALUE_LIMIT = 4000
-
-        private fun limit(value: String): String =
-            if (value.length <= VALUE_LIMIT) value else value.take(VALUE_LIMIT) + "…"
-
         /** A `file:line` frame of a trace, in the shapes the console links. */
         private val FRAME = Regex("""([^\s(]+\.(?:lua|json|txt|xml|yaml|yml)(?:\.txt)?):(\d+)""")
 
@@ -1653,10 +1710,6 @@ class LuaUnitTestConsole(
             // would report every case of the file otherwise.
             val singleCase = configuration.scopeKind == LuaUnitRunConfiguration.Kind.CASE
             val wanted = configuration.scopeName
-            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-                "suitesOf kind=${configuration.scopeKind} wanted=$wanted pattern=${configuration.casePattern} " +
-                    "suiteCases=${tree.sections.flatMap { it.suites }.map { it.cases.size }}"
-            )
             for (section in tree.sections) {
                 for (suite in section.suites) {
                     val cases = if (singleCase && wanted != null) {

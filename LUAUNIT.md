@@ -176,7 +176,11 @@ not prose — they never become part of a description.
   (`Lua tests — N passed, M failed, K ignored`, each block only when present).
 - A passed case prints a green `PASSED` line.
 - A failed case shows the assertion message and, for `assertEquals`-style
-  failures, an **expected/actual diff** viewer.
+  failures, an **expected/actual diff** viewer. When the expected value came
+  from one of the case's own fixtures, the viewer opens that file as the
+  Expected side (also from the tree and the console's comparison panel, not
+  only from the editor hint), and the Actual side is written in the file's
+  order and shapes.
 - The files a case opened during its run (fixtures, `.json` resources) are
   recorded by the run and shown by the editor — above the case and in the
   fixture's own panel. The console output no longer prints them as
@@ -197,8 +201,7 @@ not prose — they never become part of a description.
   (the directory is kept for colliding base names), and a folder whose files
   are all among the fixtures is one link (`cca/*`) that opens a popup with its
   files. The entries come from the last run — a case that has never run shows
-  none. The block is an editor inlay, not code vision: a code vision provider
-  keeps one entry per line, so a list of links cannot be built that way.
+  none. The block is an editor inlay, not code vision.
 - A data file a run saw a case open gets a notification panel:
   `Tests: ✔ TestSuite.test_a, ✖ TestSuite.test_b`. "Show tests..." opens the
   same list as a popup; a click there goes to the declaration of the case.
@@ -206,9 +209,8 @@ not prose — they never become part of a description.
   case — the `function TestSuite:test_x()` line, or the `id = "..."` row of a
   generated case. The icons are the ones of the test tree: a green tick for a
   pass, a crossed circle for a failed assertion (an expected/actual pair), a
-  red error circle for anything else. One line, one icon: the marker sits on
-  the first non-blank character of the line, and the row is red as soon as any
-  of its cases failed. A commented-out case (a `--[[ ... ]]` block or a
+  red error circle for anything else. The marker sits on the first non-blank
+  character of the line. A commented-out case (a `--[[ ... ]]` block or a
   `-- id = "..."` row) keeps its case in the tree but never runs, so from the
   start it carries the crossed circle — before any run, and inside a block the
   mark sits on the declaration line itself, not on the `--[[` opener.
@@ -219,30 +221,69 @@ not prose — they never become part of a description.
   small white dot in its top-right corner. The dot disappears only when one
   run executed every case of the line; a line no run has touched keeps the
   bare run arrow, without the dot.
-- The same fact is spelled out after the row, only for a row of two or more
-  cases and only when they differ: `2 cases: decode_ss7 passed · encode_ss7
-  not run`. The names are the generator files without `test_`; the statuses
-  belong to the newest run of the row (a record of an older run reads
-  `not run`). The hint sits before a trailing `--` comment, and its tooltip
-  lists the full case names and their files. A row whose cases all passed, and
-  a row no run has touched, shows no hint.
-- A failed assertion is marked at the line a double-click on the case opens:
-  the assertion's own line, even when it lives in another file (a helper such
-  as `tests/test_common.lua`). The inlay after the code reads
-  `-- ❌ Expected 200, got 403`, in the bright red of the palette. A failure
-  with expected/actual values is a link — the scheme's hyperlink colour,
-  underlined, a click opens the diff (expected on the left, actual on the
-  right); an `error()` has no diff, so its text is plain red with no underline.
-  A long message is shortened. A line that carries several failures shows one
-  of them and `(+n errors)` for the rest. The hint goes before a trailing `--`
-  comment, so the comment stays part of the line.
+- A failed assertion is marked at the line it broke on — the same line a
+  double-click on the case opens, even in a helper of the suite
+  (`ss7/M3UA.lua:887`). A generated case whose assertion named the field it
+  compared (`Test failed: NAME: field`) is the exception: the mark sits on that
+  field of the row. The case's own header is no fallback — the hint's suffix
+  leads there, where the fixtures are.
+- The hint reads `-- 200 ❌ 403`: the icon is the separator, the expected value
+  is plain, the actual one is bold in the palette's error colour, each clipped
+  to 32 characters. A comparison's text is a link (hyperlink colour,
+  underlined): a click opens the diff, or — on a line with several different
+  comparisons — the list of them (`Select test to show diff (N)`). An
+  `error()` has no diff: its text is red and underlined, and leads to the tests.
+- A line with several failures ends with ` (N tests)`: on an assertion line the
+  suffix opens the list of tests (`Select test to go to (N)`), whose entry goes
+  to the declaration the tree's double-click goes to; on a row's header it is
+  drawn the same way but leads nowhere. With one failure there is no suffix.
+  The same list is behind **Show Tests...** in the context menu and
+  `Alt+Enter`, and the clicks of the hint have the platform's keys:
+  **View assertEquals Difference** (`Command/Ctrl+D`, the key of the
+  platform's Show Diff action) and
+  **Show Tests...** (`Command/Ctrl+B`, the Go to Declaration key). Both are
+  active while the caret stands on a line with a hint; away from it the keys
+  keep their usual meaning (compare with the clipboard, duplicate a line, go to
+  a declaration). The keys are read from the active keymap, so a user's
+  remapping is honoured; `Alt+Enter` prints no key next to an intention (the
+  platform prints only its own Show Intention Actions key), the context menu
+  does. On a declaration line (`function`, `desc`, `id`) the same keys open
+  **Show Fixture**/**Show Fixtures...** — the files the case opened; one goes
+  there at once, several open the list.
+- In a file a case used (a JSON fixture, a module), `Alt+Enter` and the key
+  above offer **Show Test**/**Show Tests...**: the cases that used the file,
+  taken from the same list the notification panel draws in the editor header,
+  one going to its declaration at once and several opening that list.
+- An edit of a line a hint or a fixture block stands on forgets the record of
+  that line: the hint and the block disappear at once (an undo does not bring
+  them back — the run's result is gone). The `Loading...` panel next to the
+  `Alt+Enter` popup is the platform's intention preview; the intentions ship a
+  description, so it no longer hangs.
+- The hint goes before a trailing `--` comment. A line whose code and hint do
+  not fit the visible area keeps the hint above, starting in the line's own
+  column — the blanks and tabs as the editor draws them. A declaration line
+  (`function`, `desc`, `id = ...`) is never marked from above: that place
+  belongs to the fixture block.
+- When the expected value of a table comparison is one of the case's own
+  fixtures (a file it opened during the run), the diff opens **that file** as
+  the Expected side — editable, saving to the file itself — and renders the
+  actual value in the file's order and shapes, so the diff shows the fields
+  that really differ. The side is titled `Expected (<full path>)`, the window
+  title is the case name; the tree's comparison panel opens the same file. The
+  file is found by its content: exactly one fixture of the case must be that
+  document, otherwise the diff stays a plain text pair (no guessing). The
+  values are printed as JSON: quoted keys, `[...]` arrays, `null`, integral
+  numbers without `.0`.
 - Test files and the fixtures they read are tinted in the project view: green
   when every case that touched them passed, red when one of them failed. A
   directory is coloured by everything below it.
 - Results and fixtures are runtime-only: they come from the last run, live in
   the project's workspace file and are refreshed when the next run finishes.
-  The ignored mark is the exception — it comes from the source text and is
-  there before any run.
+  The failure texts (message, expected, actual) are **not** stored there: two
+  whole JSON documents per case made the workspace file huge and slow to save,
+  so they live in memory for the session that produced the run — a diff after
+  an IDE restart is not offered, the marks and fixtures are. The ignored mark
+  is the exception — it comes from the source text and is there before any run.
 
 ## Under the hood
 
@@ -261,6 +302,9 @@ not prose — they never become part of a description.
   so the IDE can offer the diff viewer.
 - `LuaUnitProtocol` / `LuaUnitOutputConverter` / `LuaUnitTestConsole` — the
   marker protocol, per-case state machine and the SM test tree.
+- `LuaUnitJson` / `LuaUnitFixtureMatch` — the JSON reader shared by the
+  expected/actual dumps and the fixtures, and the content match that finds the
+  one fixture a table comparison's expected value was read from.
 - `LuaUnitDebugSupport` — the mobdebug session of a Debug run.
 
 [LuaUnit]: https://github.com/bluebird75/luaunit

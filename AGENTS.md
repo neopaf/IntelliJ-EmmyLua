@@ -24,19 +24,25 @@ Everything in this repository is done in **English**:
   with its dependencies; a locally installed IDE has a different build and its
   artifacts are usually not cached. `-x bunch` is mandatory — `bunch` resets the
   working tree.
-- When both targets are built, build **2026.2 first and 2025.3 last**: the
-  build outputs (classes, jars, patched `plugin.xml`) are shared between the
-  versions, and the last build decides what `runIde` / `build/runit` sees as
-  up to date. Ending on 2025.3 keeps the sandbox start from recompiling; the
-  reverse order makes `build/runit` rebuild before every start.
+- **While working on a change, build only the 2025.3 target** — it is what the
+  sandbox runs. The 2026.2 target is built only before a release (the `release`
+  skill), not on every iteration.
+- When both targets are built (a release), build **2026.2 first and 2025.3
+  last**: the build outputs (classes, jars, patched `plugin.xml`) are shared
+  between the versions, and the last build decides what `runIde` /
+  `build/runit` sees as up to date. Ending on 2025.3 keeps the sandbox start
+  from recompiling; the reverse order makes `build/runit` rebuild before every
+  start.
 - Releasing (version bump, both artifacts, tag, GitHub release) is described in
   the `release` skill.
 - After building the plugin for a piece of work, **launch the sandbox** so the
   change can be tried by hand: `./gradlew runIde -DIDEA_VER=2025.3 --offline`
-  (a long-running GUI, start it in the background and leave it running). The
-  user closes the sandbox themselves when they are done testing: never restart
-  it afterwards, and never treat a closed sandbox as a failure. The sandbox IDE
-  log is under `build/2025.3/idea-sandbox/IU-2025.3/log/idea.log`.
+  (a long-running GUI, start it in the background and leave it running).
+  **Start it automatically after every build, without asking** — a build that
+  leaves the sandbox closed is not finished. The user may close the sandbox
+  when they are done testing; the next build starts it again, and a closed
+  sandbox is never a failure. The sandbox IDE log is under
+  `build/2025.3/idea-sandbox/IU-2025.3/log/idea.log`.
 - **After a release, do not launch the sandbox at all** — the release is the
   end of the work, the user starts the IDE when they want to check it.
 

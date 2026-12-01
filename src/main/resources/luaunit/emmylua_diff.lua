@@ -10,13 +10,20 @@
 -- below keep that order and swap the two when reporting, so "expected" in the
 -- diff is the value the test meant to see.
 --
--- The values are pretty-printed with sorted keys: a JSON fixture and a decoded
--- event then differ exactly in the fields that really differ.
+-- The values are pretty-printed as JSON: keys quoted, arrays `[...]`, `null`,
+-- integral numbers without ".0". The same shape is written to the fixture
+-- files, so a decoded event and the file it is compared with differ exactly in
+-- the fields that really differ, and the expected value can be matched to the
+-- fixture file by its content.
 
 local M = {}
 
 local EXPECTED_MARK = '@@EMLUA_LUAUNIT_EXPECTED@@'
 local ACTUAL_MARK = '@@EMLUA_LUAUNIT_ACTUAL@@'
+-- The block of the two values ends here: the reporter prints the error text of
+-- the failure itself, and this marker lets the IDE cut the whole block out of
+-- that output (see LuaUnitTestConsole).
+local END_MARK = '@@EMLUA_LUAUNIT_END@@'
 
 -- ------------------------------------------------------------- pretty print
 
@@ -51,39 +58,67 @@ local function formatValue(value, depth)
     if kind == 'string' then
         return quoteString(value)
     end
-    if kind == 'number' or kind == 'boolean' then
+    if kind == 'boolean' then
+        return tostring(value)
+    end
+    if kind == 'number' then
+        -- A JSON number: an integral value has no ".0" (Lua 5.3 keeps 1.0
+        -- apart from 1, a fixture does not), and a huge one keeps the
+        -- shortest form the interpreter prints.
+        if value == value and value ~= math.huge and value ~= -math.huge
+            and value == math.floor(value) and math.abs(value) < 2 ^ 53 then
+            return string.format('%d', value)
+        end
         return tostring(value)
     end
     if kind ~= 'table' then
-        return tostring(value)
+        return quoteString(tostring(value))
     end
 
     local pad = string.rep('  ', depth)
     local padIn = string.rep('  ', depth + 1)
-    local parts = {}
-    local seen = {}
 
-    for i = 1, #value do
-        seen[i] = true
-        parts[#parts + 1] = padIn .. formatValue(value[i], depth + 1)
+    -- An array is a table with the keys 1..n and nothing else; an empty table
+    -- has no keys at all, so it is an object (a fixture's empty array and
+    -- empty object are told apart by the file, see the fixture template).
+    local count = 0
+    local isArray = true
+    for key in pairs(value) do
+        if type(key) ~= 'number' or key ~= math.floor(key) or key < 1 then
+            isArray = false
+            break
+        end
+        count = count + 1
+    end
+    if isArray and count > 0 then
+        for i = 1, count do
+            if value[i] == nil then
+                isArray = false
+                break
+            end
+        end
+    end
+
+    local parts = {}
+    if isArray and count > 0 then
+        for i = 1, count do
+            parts[#parts + 1] = padIn .. formatValue(value[i], depth + 1)
+        end
+        return '[\n' .. table.concat(parts, ',\n') .. '\n' .. pad .. ']'
     end
 
     local keys = {}
     for key in pairs(value) do
-        if not seen[key] then
-            keys[#keys + 1] = key
-        end
+        keys[#keys + 1] = key
+    end
+    if #keys == 0 then
+        return '{}'
     end
     table.sort(keys, function(a, b)
         return tostring(a) < tostring(b)
     end)
     for _, key in ipairs(keys) do
-        local name = type(key) == 'string' and key or '[' .. tostring(key) .. ']'
-        parts[#parts + 1] = padIn .. name .. ': ' .. formatValue(value[key], depth + 1)
-    end
-
-    if #parts == 0 then
-        return '{}'
+        parts[#parts + 1] = padIn .. quoteString(tostring(key)) .. ': ' .. formatValue(value[key], depth + 1)
     end
     return '{\n' .. table.concat(parts, ',\n') .. '\n' .. pad .. '}'
 end
@@ -99,6 +134,7 @@ function M.attach(err, expected, actual)
     return tostring(err)
         .. '\n' .. EXPECTED_MARK .. '\n' .. expectedText:gsub('%s+$', '')
         .. '\n' .. ACTUAL_MARK .. '\n' .. actualText:gsub('%s+$', '')
+        .. '\n' .. END_MARK
 end
 
 --- Strips LuaUnit's own report wrapper from an assertion message.
@@ -133,7 +169,12 @@ function M.extract(text)
         else
             message = text:sub(1, at - 1)
             expected = text:sub(at + #EXPECTED_MARK, from - 1):gsub('^%s+', ''):gsub('%s+$', '')
-            actual = text:sub(from + #ACTUAL_MARK):gsub('^%s+', ''):gsub('%s+$', '')
+            local body = text:sub(from + #ACTUAL_MARK)
+            local finish = body:find(END_MARK, 1, true)
+            if finish ~= nil then
+                body = body:sub(1, finish - 1)
+            end
+            actual = body:gsub('^%s+', ''):gsub('%s+$', '')
         end
     end
     message = cleanMessage(message)

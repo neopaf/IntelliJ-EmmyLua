@@ -56,6 +56,19 @@ internal object LuaUnitStatusIcons {
     /** A red exclamation mark: any other failure. */
     val ERROR: Icon = AllIcons.RunConfigurations.TestState.Red2
 
+    /**
+     * The bare result glyph (no run arrow) of a failure: the very icon the
+     * platform draws for a node of the tests tree — a yellow cross for an
+     * expected/actual pair, a red exclamation mark for any other failure. The
+     * editor hint and the tree must show the same picture, so both take it here.
+     */
+    fun resultIcon(comparison: Boolean): Icon =
+        if (comparison) {
+            com.intellij.execution.testframework.PoolOfTestIcons.FAILED_ICON
+        } else {
+            com.intellij.execution.testframework.PoolOfTestIcons.ERROR_ICON
+        }
+
     /** The icon of [state], the bare arrow when nothing is known yet. */
     fun of(state: LuaUnitTestState?): Icon = when (state) {
         LuaUnitTestState.PASSED -> PASSED
