@@ -44,6 +44,15 @@ import javax.swing.tree.TreeCellRenderer
  * is fixed when its suite finishes, so the mark would never go away. With
  * ignored tests hidden there is nothing to signal: the group is painted as a
  * plain passed one.
+ *
+ * <p>Every node the platform paints with the failed crossed circle — a failed
+ * case and a group that holds failed cases alike — takes the plugin's
+ * not-equal circle instead, the same mark the editor hint and the structure
+ * view show (see [LuaUnitStatusIcons.resultIcon]): the cross says "failed",
+ * the not-equal mark says what the assertion said. A node with errors keeps
+ * the platform's own mark — the red exclamation or the crossed circle with the
+ * error badge — because "something else broke here too" is a different fact,
+ * which the not-equal mark cannot carry.
  */
 class LuaUnitHiddenIgnoredRenderer(
     private val delegate: TreeCellRenderer,
@@ -72,6 +81,13 @@ class LuaUnitHiddenIgnoredRenderer(
         val proxy = proxyOf(value)
         if (proxy != null) {
             paintCaseText(tree, component, proxy, selected)
+            // The platform painted its failed crossed circle from the proxy's
+            // state; that mark, on a case and on a group alike, becomes the
+            // plugin's not-equal circle. A node with errors is painted with a
+            // different platform icon and keeps it.
+            if (component.icon === PoolOfTestIcons.FAILED_ICON) {
+                component.icon = LuaUnitStatusIcons.resultIcon(true)
+            }
         }
         if (!hidesIgnored() || proxy == null) {
             return component
