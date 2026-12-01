@@ -909,7 +909,10 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             // number: a rewritten assertion keeps its number and loses its
             // hint, and the keys must lose it too.
             for (failure in index.failuresIn(path)) {
-                if (failure.declarationFile == path || failure.comparison) {
+                if (failure.declarationFile == path) {
+                    continue
+                }
+                if (failure.errorLine < 1) {
                     continue
                 }
                 if (alignedLine(document, failure.errorLine, failure.errorText) == line) {
