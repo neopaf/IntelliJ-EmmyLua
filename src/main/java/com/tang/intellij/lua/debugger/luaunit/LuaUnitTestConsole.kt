@@ -237,9 +237,11 @@ class LuaUnitTestConsole(
         for (tree in testTrees) {
             val current = tree.cellRenderer ?: continue
             if (current !is LuaUnitHiddenIgnoredRenderer) {
-                tree.cellRenderer = LuaUnitHiddenIgnoredRenderer(current, properties) { proxy ->
-                    caseTexts[proxy]
-                }
+                tree.cellRenderer = LuaUnitHiddenIgnoredRenderer(
+                    current,
+                    properties,
+                    { proxy -> caseTexts[proxy] }
+                )
                 tree.repaint()
             }
         }

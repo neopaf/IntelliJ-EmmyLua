@@ -182,7 +182,6 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             collected = true
             val document = editor.document
             val computed = sites(element.containingFile, document.lineCount)
-            rememberSites(path, computed)
             for (site in computed) {
                 val line = site.line - 1
                 if (line < 0 || line >= document.lineCount) {
@@ -874,16 +873,6 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 .navigate(true)
         }
 
-        /** The failures of every line of a file, in the order the hints use. */
-        private val hintsByFile = java.util.concurrent.ConcurrentHashMap<String, Map<Int, List<LuaUnitRunIndex.CaseResult>>>()
-
-        /** Remembers the lines the hints of [path] are built for. */
-        private fun rememberSites(path: String, sites: List<Site>) {
-            hintsByFile[path] = sites.associate { site ->
-                site.line to (listOf(site.failure) + site.others)
-            }
-        }
-
         /**
          * The failures the editor marks on [line] (1-based) of [file]: the
          * same ones the hint of that line stands for. An empty list means the
@@ -898,9 +887,12 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             val document = com.intellij.psi.PsiDocumentManager.getInstance(project)
                 .getDocument(file) ?: return emptyList()
             val path = LuaUnitRunIndex.canonical(virtualFile.path)
-            // The hints of the file already answered the same question: their
-            // lines are what the user sees, and this lookup must agree.
-            hintsByFile[path]?.get(line)?.let { return it }
+            // The answer is always taken from the run index, never from a cache
+            // of the built hints: a rerun PUBLISHES new record objects instead
+            // of mutating the old ones, so a cached record keeps saying "failed"
+            // after the case has passed. The line is computed with the very
+            // functions the hint uses, so the keys work exactly where a hint is
+            // shown and nowhere else.
             val index = LuaUnitRunIndex.getInstance(project)
             val result = ArrayList<LuaUnitRunIndex.CaseResult>()
             for (case in index.casesDeclaredIn(path)) {
@@ -912,12 +904,15 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 }
             }
             // An assertion of a helper that lives in this file: the case is
-            // declared elsewhere, the throw is here.
+            // declared elsewhere, the throw is here. The line is taken the way
+            // the hint takes it — aligned by the recorded TEXT, not by the bare
+            // number: a rewritten assertion keeps its number and loses its
+            // hint, and the keys must lose it too.
             for (failure in index.failuresIn(path)) {
                 if (failure.declarationFile == path || failure.comparison) {
                     continue
                 }
-                if (failure.errorLine == line) {
+                if (alignedLine(document, failure.errorLine, failure.errorText) == line) {
                     result.add(failure)
                 }
             }

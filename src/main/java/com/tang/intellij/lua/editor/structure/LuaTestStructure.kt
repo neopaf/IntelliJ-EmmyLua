@@ -20,6 +20,7 @@ import com.intellij.execution.testframework.PoolOfTestIcons
 import com.intellij.icons.AllIcons
 import com.tang.intellij.lua.debugger.luaunit.LuaUnitHighlights
 import com.tang.intellij.lua.debugger.luaunit.LuaUnitRunIndex
+import com.tang.intellij.lua.debugger.luaunit.LuaUnitStatusIcons
 import com.tang.intellij.lua.debugger.luaunit.LuaUnitTestCaseLookup
 import com.tang.intellij.lua.psi.LuaPsiFile
 import javax.swing.Icon
@@ -139,8 +140,8 @@ internal object LuaTestStructure {
     /** The very icons the run tree paints for the states of a case. */
     private fun iconOf(state: State): Icon = when (state) {
         State.PASSED -> PoolOfTestIcons.PASSED_ICON
-        State.FAILED -> PoolOfTestIcons.FAILED_ICON
-        State.ERROR -> PoolOfTestIcons.ERROR_ICON
+        State.FAILED -> LuaUnitStatusIcons.resultIcon(true)
+        State.ERROR -> LuaUnitStatusIcons.resultIcon(false)
         State.IGNORED -> PoolOfTestIcons.IGNORED_ICON
     }
 

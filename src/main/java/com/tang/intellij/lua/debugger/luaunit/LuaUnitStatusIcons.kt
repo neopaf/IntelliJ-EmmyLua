@@ -17,6 +17,7 @@
 package com.tang.intellij.lua.debugger.luaunit
 
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.util.IconLoader
 import java.awt.Color
 import java.awt.Component
 import java.awt.Graphics
@@ -34,10 +35,13 @@ import javax.swing.Icon
  * its own column, so the whole file paid an extra column (an icon plus the gap)
  * even though only the test lines needed one.
  *
- * <p>These are the platform's own composed icons: `TestState.Green2`, `Red2`
- * and `Yellow2` are exactly a status glyph plus the small run arrow, the very
- * icons IDEA shows on the gutter of a JUnit method. Nothing is drawn here, so
- * they stay crisp at any display scale and change with the theme.
+ * <p>The icons are the platform's own: `TestState.Green2` and `Red2` are
+ * exactly a status glyph plus the small run arrow, the very icons IDEA shows
+ * on the gutter of a JUnit method. A failed comparison has no such a pair in
+ * the platform — its failed cross shows "failed", not "the expected is not the
+ * actual" — so [FAILED] is the plugin's own icon drawn in the same 12x12 box.
+ * The marks are resources rather than drawing code, so they stay crisp at any
+ * display scale; the platform's own change with the theme.
  *
  * <p>The instances are constants: the platform compares the icons of mergeable
  * markers by identity, and a fresh object per request would break that.
@@ -50,24 +54,32 @@ internal object LuaUnitStatusIcons {
     /** A green tick: every case of the marker passed. */
     val PASSED: Icon = AllIcons.RunConfigurations.TestState.Green2
 
-    /** A yellow cross: a failed assertion, an expected/actual pair. */
-    val FAILED: Icon = AllIcons.RunConfigurations.TestState.Yellow2
+    /**
+     * A yellow circle with a not-equal sign and the run arrow: a failed
+     * assertion, an expected/actual pair. The mark says what the assertion
+     * said — the expected is not the actual — where the platform's failed
+     * cross only says "failed".
+     */
+    val FAILED: Icon = IconLoader.getIcon("/icons/assert_not_equal_gutter.svg", LuaUnitStatusIcons::class.java)
 
     /** A red exclamation mark: any other failure. */
     val ERROR: Icon = AllIcons.RunConfigurations.TestState.Red2
 
     /**
-     * The bare result glyph (no run arrow) of a failure: the very icon the
-     * platform draws for a node of the tests tree — a yellow cross for an
-     * expected/actual pair, a red exclamation mark for any other failure. The
-     * editor hint and the tree must show the same picture, so both take it here.
+     * The same mark without the arrow: the very picture the tests tree shows
+     * for a failed comparison. One glyph for the editor hint, the tree and the
+     * structure view, so the three cannot drift apart.
+     */
+    private val NOT_EQUAL: Icon = IconLoader.getIcon("/icons/assert_not_equal.svg", LuaUnitStatusIcons::class.java)
+
+    /**
+     * The bare result glyph (no run arrow) of a failure: the not-equal mark for
+     * an expected/actual pair, a red exclamation mark for any other failure.
+     * The editor hint and the tree must show the same picture, so both take it
+     * here.
      */
     fun resultIcon(comparison: Boolean): Icon =
-        if (comparison) {
-            com.intellij.execution.testframework.PoolOfTestIcons.FAILED_ICON
-        } else {
-            com.intellij.execution.testframework.PoolOfTestIcons.ERROR_ICON
-        }
+        if (comparison) NOT_EQUAL else com.intellij.execution.testframework.PoolOfTestIcons.ERROR_ICON
 
     /** The icon of [state], the bare arrow when nothing is known yet. */
     fun of(state: LuaUnitTestState?): Icon = when (state) {
