@@ -23,6 +23,7 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.util.xmlb.annotations.Transient
 
 /**
  * What the last LuaUnit runs taught the IDE about the test files and the data
@@ -104,9 +105,22 @@ class LuaUnitRunIndex(private val project: Project) :
          * is forgotten, and a record that meets a different text is not shown.
          */
         var declarationText: String = ""
+        /**
+         * The text of the failure, the compared values and the fixture they
+         * come from are a run's own data: they are not stored in the workspace
+         * file (two whole JSON documents per case made it huge and slow to
+         * save), so they live in memory for the session that produced them.
+         * The fixture path is short and is kept: a record restored after a
+         * restart still says where its expected value came from.
+         */
+        @Transient
         var message: String = ""
+        @Transient
         var expected: String? = null
+        @Transient
         var actual: String? = null
+        /** The file the expected value of a table comparison was read from. */
+        var fixturePath: String? = null
 
         fun key(): String = testFile + "\u0000" + caseName
     }
@@ -223,9 +237,11 @@ class LuaUnitRunIndex(private val project: Project) :
      *
      * <p>The cases declared on the lines the edit touched are forgotten: the
      * code the run saw is gone, and the new text cannot tell whether it means
-     * the same (a removed `--` brings a commented-out case back). The
-     * declarations below the edit move by [delta] lines — their own lines did
-     * not change, and their results stay. The rest of the file keeps its
+     * the same (a removed `--` brings a commented-out case back). A case whose
+     * failure line was edited is forgotten too — the hint of a line the user is
+     * rewriting is noise, and tracking what exactly changed is not worth it.
+     * The declarations below the edit move by [delta] lines — their own lines
+     * did not change, and their results stay. The rest of the file keeps its
      * state: editing one case is no reason to forget the others.
      */
     fun applyEdit(file: String, firstLine: Int, lastLine: Int, delta: Int) {
@@ -247,7 +263,14 @@ class LuaUnitRunIndex(private val project: Project) :
                 continue
             }
             when {
+                // Any edit of the line the hint sits on forgets the record:
+                // the hint of a line the user is rewriting is noise, and
+                // tracking what exactly changed is not worth it.
                 case.declarationLine in firstLine..lastLine -> {
+                    iterator.remove()
+                    changed = true
+                }
+                case.errorLine in firstLine..lastLine && canonical(case.errorFile) == path -> {
                     iterator.remove()
                     changed = true
                 }

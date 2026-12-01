@@ -42,6 +42,10 @@ local realOpen = io.open
 local realRequire = require
 
 local function emit(line)
+    -- Flush before the marker: the case's own print() output may still sit in
+    -- the stream's buffer, and without this it would be read after the marker
+    -- and land in the next case's output.
+    realStdout:flush()
     realStdout:write(line, '\n')
     realStdout:flush()
 end

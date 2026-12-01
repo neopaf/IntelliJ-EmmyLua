@@ -141,8 +141,6 @@
         <projectViewNodeDecorator implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitProjectViewDecorator"/>
         <codeInsight.inlayProvider language="Lua" id="luaunit.failures" isEnabledByDefault="true"
             implementationClass="com.tang.intellij.lua.debugger.luaunit.LuaUnitFailureInlayHints"/>
-        <codeInsight.inlayProvider language="Lua" id="luaunit.caseStatus" isEnabledByDefault="true"
-            implementationClass="com.tang.intellij.lua.debugger.luaunit.LuaUnitCaseStatusHints"/>
         <programRunner implementation="com.tang.intellij.lua.debugger.remote.LuaMobDebuggerRunner"/>
         <configurationType implementation="com.tang.intellij.lua.debugger.remote.LuaMobConfigurationType"/>
         <programRunner implementation="com.tang.intellij.lua.debugger.app.LuaAppRunner"/>
@@ -174,6 +172,41 @@
         </applicationConfigurable>
 
         <!--intentions-->
+        <intentionAction>
+            <language>Lua</language>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffIntention</className>
+        </intentionAction>
+        <intentionAction>
+            <language>Lua</language>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowTestIntention</className>
+        </intentionAction>
+        <intentionAction>
+            <language>Lua</language>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowCaseTestsIntention</className>
+        </intentionAction>
+        <intentionAction>
+            <language>Lua</language>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFixtureIntention</className>
+        </intentionAction>
+        <intentionAction>
+            <language>Lua</language>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFixturesIntention</className>
+        </intentionAction>
+        <intentionAction>
+            <language/>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFileTestIntention</className>
+        </intentionAction>
+        <intentionAction>
+            <language/>
+            <category>Lua</category>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFileTestsIntention</className>
+        </intentionAction>
         <intentionAction>
             <language>Lua</language>
             <category>Lua</category>
@@ -356,6 +389,38 @@
              are bound to a separate, never-registered instance of this action
              (see LuaUnitTestConsole), so the tree copies the test name rather
              than the global $Copy's PSI reference. -->
+        <!-- The failures of the line under the caret as tests: the same list
+             the hint's arrow opens, so a line with several of them (a data row
+             feeding two generators, a loop) is reachable from the keyboard. -->
+        <!-- The two actions of a failure hint, for the keyboard: the caret on
+             the line of the hint, the same diff/`tests` list a click opens. The
+             shortcuts are the IDE's own (Show Diff, Go to Declaration); away
+             from a marked line the actions are disabled, so the keys keep their
+             usual meaning. -->
+        <action id="LuaUnit.ShowDiff"
+                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffAction"
+                text="Show Diff"
+                description="Show the diff of the failure marked on this line">
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta D"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta D"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="control D"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="LuaUnit.GoToTest"/>
+        </action>
+        <action id="LuaUnit.ShowTests"
+                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowTestsAction"
+                text="Show Tests..."
+                description="Show the tests whose failures are marked on this line">
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta B"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta B"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="control B"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="LuaUnit.ShowDiff"/>
+        </action>
+        <action id="LuaUnit.GoToTest"
+                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitGoToTestAction"
+                text="Go to Test..."
+                description="Show the tests whose failures are marked on this line">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
         <action id="LuaUnit.CopyTestName"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitCopyTestNameAction"
                 text="Copy Test Name"

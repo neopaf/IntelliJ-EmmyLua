@@ -128,6 +128,52 @@ internal fun fixturePopupTitle(project: com.intellij.openapi.project.Project, pa
 }
 
 /**
+ * The leading blanks of [line] (1-based), exactly as the line has them: a block
+ * above a declaration starts in the same column as the declaration does, with
+ * the same spaces and tabs (a tab has no width in `FontMetrics`, the painter
+ * expands it the way the editor does).
+ */
+internal fun lineIndent(editor: Editor, line: Int): String {
+    val document = editor.document
+    if (line < 1 || line > document.lineCount) {
+        return ""
+    }
+    val start = document.getLineStartOffset(line - 1)
+    val end = document.getLineEndOffset(line - 1)
+    var index = start
+    while (index < end && document.charsSequence[index].isWhitespace()) {
+        index++
+    }
+    return document.charsSequence.subSequence(start, index).toString()
+}
+
+/**
+ * The width of [indent] in pixels, a tab reaching the next tab stop the way the
+ * editor draws it (a tab is not a fixed number of blanks: after three blanks it
+ * is one blank wide, not four).
+ */
+internal fun indentPixelWidth(
+    metrics: java.awt.FontMetrics,
+    indent: String,
+    tabSize: Int
+): Int {
+    if (indent.isEmpty()) {
+        return 0
+    }
+    val space = metrics.charWidth(' ').coerceAtLeast(1)
+    val tab = tabSize.coerceAtLeast(1)
+    var column = 0
+    for (ch in indent) {
+        if (ch == '\t') {
+            column += tab - (column % tab)
+        } else {
+            column++
+        }
+    }
+    return column * space
+}
+
+/**
  * Paints the block: `-- file1.json, file2.json, cca/... (12)`, wrapped over as
  * many lines as the editor is wide.
  *
@@ -147,8 +193,10 @@ internal class Renderer(
     private val lineHeight: Int = metrics.height + 1
     // A tab has no width of its own in FontMetrics: it is expanded the way the
     // editor expands it, or the block would start left of the declaration.
-    private val indentWidth: Int = metrics.stringWidth(
-        indent.replace("\t", " ".repeat(editor.settings.getTabSize(editor.project).coerceAtLeast(1)))
+    private val indentWidth: Int = indentPixelWidth(
+        metrics,
+        indent,
+        editor.settings.getTabSize(editor.project)
     )
 
     /** One painted piece: a link (a name) or a note. */

@@ -9,23 +9,30 @@ object LuaUnitFailureText {
     /** How much of the message a short text keeps. */
     private const val MAX_TEXT = 64
 
+    /** How much of one compared value a short text keeps: `a → b`. */
+    private const val MAX_VALUE = 32
+
     private val VALUE_EXPECTED = Regex("""(?m)^expected:\s*(?!$)(.+)$""")
     private val VALUE_ACTUAL = Regex("""(?m)^actual:\s*(.+)$""")
 
+    /** The two compared values, each clipped: `(expected, actual)`. */
+    fun parts(failure: LuaUnitRunIndex.CaseResult): Pair<String, String>? {
+        val expected = failure.expected ?: return null
+        val actual = failure.actual ?: return null
+        return firstDifference(expected, actual)
+    }
+
     fun text(failure: LuaUnitRunIndex.CaseResult): String {
-        val expected = failure.expected
-        val actual = failure.actual
+        parts(failure)?.let { return "${it.first} → ${it.second}" }
         val message = failure.message
-        val detail = when {
-            expected != null && actual != null -> firstDifference(expected, actual)
-            else -> {
-                val exp = VALUE_EXPECTED.find(message)?.groupValues?.get(1)?.trim()
-                    ?: Regex("""(?m)^expected:\s*\n\s*(.+)""").find(message)?.groupValues?.get(1)?.trim()
-                val act = VALUE_ACTUAL.find(message)?.groupValues?.get(1)?.trim()
-                    ?: Regex("""(?m)^but was:\s*\n\s*(.+)""").find(message)?.groupValues?.get(1)?.trim()
-                if (!exp.isNullOrEmpty() && act != null) "Expected ${exp}, got ${act}"
-                else essence(message)
-            }
+        val exp = VALUE_EXPECTED.find(message)?.groupValues?.get(1)?.trim()
+            ?: Regex("""(?m)^expected:\s*\n\s*(.+)""").find(message)?.groupValues?.get(1)?.trim()
+        val act = VALUE_ACTUAL.find(message)?.groupValues?.get(1)?.trim()
+            ?: Regex("""(?m)^but was:\s*\n\s*(.+)""").find(message)?.groupValues?.get(1)?.trim()
+        val detail = if (!exp.isNullOrEmpty() && act != null) {
+            "${clip(exp)} → ${clip(act)}"
+        } else {
+            essence(message)
         }
         val oneLine = detail.replace('\n', ' ').trim()
         // No "(click to see diff)" tail: the hint itself is a link (the mouse
@@ -36,12 +43,18 @@ object LuaUnitFailureText {
     /**
      * The first line where the two values differ, for a table comparison: the
      * whole documents are shown by the diff behind the click.
+     *
+     * <p>A trailing comma of a JSON element is not part of the difference: a
+     * pair that differs only by it says nothing about the document (the next
+     * element was added or removed). Such a pair hands the answer to the next
+     * line, which shows what really changed; when the next line does not differ
+     * either, the comma is the whole difference and it is kept.
      */
-    private fun firstDifference(expected: String, actual: String): String {
+    private fun firstDifference(expected: String, actual: String): Pair<String, String> {
         val left = expected.lines()
         val right = actual.lines()
         if (left.size == 1 && right.size == 1) {
-            return "Expected ${left[0].trim()}, got ${right[0].trim()}"
+            return clip(left[0].trim()) to clip(right[0].trim())
         }
         val common = minOf(left.size, right.size)
         var index = 0
@@ -50,7 +63,31 @@ object LuaUnitFailureText {
         }
         val at = left.getOrNull(index)?.trim().orEmpty()
         val was = right.getOrNull(index)?.trim().orEmpty()
-        return "Expected: $at got $was"
+        if (at.isNotEmpty() && was.isNotEmpty() && dropComma(at) == dropComma(was)) {
+            val nextAt = left.getOrNull(index + 1)?.trim()
+            val nextWas = right.getOrNull(index + 1)?.trim()
+            if (nextAt != null && nextWas != null && nextAt != nextWas) {
+                return clip(nextAt) to clip(nextWas)
+            }
+            // Only the comma differs: keep it, the hint must say what it is.
+            return clip(at, dropComma = false) to clip(was, dropComma = false)
+        }
+        return clip(at) to clip(was)
+    }
+
+    /** A value with the element separator of a table dump taken off. */
+    private fun dropComma(value: String): String = value.trimEnd().trimEnd(',').trimEnd()
+
+    /**
+     * One compared value, shortened to [MAX_VALUE] with an ellipsis.
+     *
+     * <p>The trailing comma of a JSON element (`type: "BEAT",`) is not part of
+     * the value: the dump of a table is read line by line, and the separator
+     * would otherwise sit in the middle of the phrase `a → b`.
+     */
+    private fun clip(value: String, dropComma: Boolean = true): String {
+        val text = if (dropComma) dropComma(value) else value.trimEnd()
+        return if (text.length <= MAX_VALUE) text else text.take(MAX_VALUE).trimEnd() + "…"
     }
 
     /** `Test failed: NAME: out_id` names the field the case compared. */
