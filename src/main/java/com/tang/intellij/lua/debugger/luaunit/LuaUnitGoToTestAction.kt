@@ -46,7 +46,12 @@ class LuaUnitGoToTestAction : AnAction(
     AllIcons.General.ArrowRight
 ) {
 
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+    /**
+     * Read on the background thread: 2026.2 answers a `psi.File` request from
+     * an EDT-updated action with a thrown error, and the update asks for the
+     * file to know whether the caret stands on a failure.
+     */
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabledAndVisible = failures(e).isNotEmpty()
@@ -84,17 +89,19 @@ class LuaUnitGoToTestAction : AnAction(
             }
     }
 
-    private fun failures(e: AnActionEvent): List<LuaUnitRunIndex.CaseResult> {
-        val project = e.project ?: return emptyList()
-        val file = e.getData(CommonDataKeys.PSI_FILE) ?: return emptyList()
-        val editor = e.getData(CommonDataKeys.EDITOR) ?: return emptyList()
-        val offset = editor.caretModel.offset
-        if (offset < 0 || offset > editor.document.textLength) {
-            return emptyList()
+    private fun failures(e: AnActionEvent): List<LuaUnitRunIndex.CaseResult> =
+        com.intellij.openapi.application.ApplicationManager.getApplication()
+            .runReadAction<List<LuaUnitRunIndex.CaseResult>> {
+            val project = e.project ?: return@runReadAction emptyList()
+            val file = e.getData(CommonDataKeys.PSI_FILE) ?: return@runReadAction emptyList()
+            val editor = e.getData(CommonDataKeys.EDITOR) ?: return@runReadAction emptyList()
+            val offset = editor.caretModel.offset
+            if (offset < 0 || offset > editor.document.textLength) {
+                return@runReadAction emptyList()
+            }
+            val line = editor.document.getLineNumber(offset) + 1
+            LuaUnitFailureInlayHints.failuresAt(project, file, line)
         }
-        val line = editor.document.getLineNumber(offset) + 1
-        return LuaUnitFailureInlayHints.failuresAt(project, file, line)
-    }
 
     /** One line of the list: the case's name and where its declaration is. */
     private class TestCellRenderer(private val project: Project) :

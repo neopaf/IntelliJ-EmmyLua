@@ -35,7 +35,12 @@ abstract class LuaUnitFailureAction(
     description: String
 ) : AnAction(text, description, LuaUnitStatusIcons.resultIcon(false)) {
 
-    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
+    /**
+     * Read on the background thread: 2026.2 answers a `psi.File` request from
+     * an EDT-updated action with a thrown error, and the update asks for the
+     * file to know whether the caret stands on a failure.
+     */
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabledAndVisible = failures(e).any(::accepts)
@@ -58,20 +63,23 @@ abstract class LuaUnitFailureAction(
         failures: List<LuaUnitRunIndex.CaseResult>
     )
 
-    private fun failures(e: AnActionEvent): List<LuaUnitRunIndex.CaseResult> {
-        val project = e.project ?: return emptyList()
-        val file = e.getData(CommonDataKeys.PSI_FILE) ?: return emptyList()
-        val editor = e.getData(CommonDataKeys.EDITOR) ?: return emptyList()
-        // A right click does not move the caret: the element under the pointer
-        // is what the context menu is about, the caret is the keyboard's.
-        val offset = e.getData(CommonDataKeys.PSI_ELEMENT)?.textOffset
-            ?: editor.caretModel.offset
-        if (offset < 0 || offset > editor.document.textLength) {
-            return emptyList()
+    private fun failures(e: AnActionEvent): List<LuaUnitRunIndex.CaseResult> =
+        com.intellij.openapi.application.ApplicationManager.getApplication()
+            .runReadAction<List<LuaUnitRunIndex.CaseResult>> {
+            val project = e.project ?: return@runReadAction emptyList()
+            val file = e.getData(CommonDataKeys.PSI_FILE) ?: return@runReadAction emptyList()
+            val editor = e.getData(CommonDataKeys.EDITOR) ?: return@runReadAction emptyList()
+            // A right click does not move the caret: the element under the
+            // pointer is what the context menu is about, the caret is the
+            // keyboard's.
+            val offset = e.getData(CommonDataKeys.PSI_ELEMENT)?.textOffset
+                ?: editor.caretModel.offset
+            if (offset < 0 || offset > editor.document.textLength) {
+                return@runReadAction emptyList()
+            }
+            val line = editor.document.getLineNumber(offset) + 1
+            LuaUnitFailureInlayHints.failuresAt(project, file, line)
         }
-        val line = editor.document.getLineNumber(offset) + 1
-        return LuaUnitFailureInlayHints.failuresAt(project, file, line)
-    }
 }
 
 /** The diff of the case, the same one a click on the hint's text opens. */
