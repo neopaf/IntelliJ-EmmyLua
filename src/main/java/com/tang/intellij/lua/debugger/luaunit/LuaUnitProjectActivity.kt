@@ -18,9 +18,9 @@ import java.nio.file.Path
 class LuaUnitProjectActivity : ProjectActivity {
 
     override suspend fun execute(project: Project) {
-        // The failure hint's keys are the platform's own (Command/Ctrl+D for
-        // the diff, Command/Ctrl+B for the tests): they are taken over at the
-        // handler level, once, whether the project has a manifest or not.
+        // The failure hint's keys (Command/Ctrl+D for the diff, Command/Ctrl+B
+        // for the tests) are taken over at the actions' level, once, whether
+        // the project has a manifest or not.
         LuaUnitFailureShortcuts.install()
         val basePath = project.basePath ?: return
         val manifest = listOf(
