@@ -163,17 +163,25 @@ class LuaUnitTestLocator : SMTestLocator {
         if (reference.isBlank()) {
             return null
         }
+        // A generated case is declared by a row of a data module, so its
+        // location is that row; the node also names the test file that builds
+        // the case and the case's own LuaUnit name after the row (see
+        // [LuaUnitTestConsole.caseProxyOf]). A plain case carries neither.
+        val marked = reference.split(GENERATED_CASE_MARK)
+        val ownReference = marked[0]
+        val generatedSuite = marked.getOrNull(1)?.takeIf { it.isNotBlank() }
+        val generatedCase = marked.getOrNull(2)?.takeIf { it.isNotBlank() }
         val file: String
         val line: Int
-        val colon = reference.lastIndexOf(':')
-        val parsedLine = if (colon > 0) reference.substring(colon + 1).trim().toIntOrNull() else null
+        val colon = ownReference.lastIndexOf(':')
+        val parsedLine = if (colon > 0) ownReference.substring(colon + 1).trim().toIntOrNull() else null
         if (parsedLine != null) {
             // "file:///abs/path.lua:5" and a plain "/abs/path.lua:5" both
             // resolve to the same file. Tolerate a missing line as well.
-            file = reference.substring(0, colon).removePrefix("file://").removePrefix("file:")
+            file = ownReference.substring(0, colon).removePrefix("file://").removePrefix("file:")
             line = parsedLine
         } else {
-            file = reference.removePrefix("file://").removePrefix("file:")
+            file = ownReference.removePrefix("file://").removePrefix("file:")
             line = 1
         }
         val virtualFile = findFile(project, file) ?: return null
@@ -183,7 +191,10 @@ class LuaUnitTestLocator : SMTestLocator {
         // location's element, and a whole-file element would start the entire
         // suite instead of the case the node stands for.
         val element = elementAtLine(psiFile, line) ?: psiFile
-        return LuaUnitSourceLocation(element, project, virtualFile, (line - 1).coerceAtLeast(0))
+        return LuaUnitSourceLocation(
+            element, project, virtualFile, (line - 1).coerceAtLeast(0),
+            generatedSuite, generatedCase
+        )
     }
 
     /** The first element of [line] (1-based), or null when the file has none such. */
@@ -258,17 +269,32 @@ class LuaUnitTestLocator : SMTestLocator {
         }
         return null
     }
+
+    companion object {
+        /**
+         * Separates a node's own `file:line` reference from the test file that
+         * builds a generated case and from the case's LuaUnit name. A data
+         * row's location opens the row (its declaration), while the run the
+         * same node starts belongs to the generator file.
+         */
+        internal const val GENERATED_CASE_MARK = "\u0001"
+    }
 }
 
 /**
  * A location on a line of a Lua file. [PsiLocation] does not carry a line, so
  * the navigatable is overridden to open the file at the line the case lives on.
+ *
+ * <p>[generatedSuite] and [generatedCase] are set when the line is a data row:
+ * the row declares the case, but only [generatedSuite] builds it.
  */
-private class LuaUnitSourceLocation(
+internal class LuaUnitSourceLocation(
     element: PsiElement,
     private val projectRef: Project,
     private val file: VirtualFile,
-    private val line: Int
+    private val line: Int,
+    val generatedSuite: String? = null,
+    val generatedCase: String? = null
 ) : PsiLocation<PsiElement>(element) {
 
     override fun getNavigatable(): Navigatable {

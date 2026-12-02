@@ -47,7 +47,36 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
         configuration: LuaUnitRunConfiguration,
         context: ConfigurationContext,
         sourceElement: Ref<PsiElement>
-    ): Boolean = configureFor(sourceElement.get(), configuration)
+    ): Boolean {
+        // A tests-tree node of a generated case points at the data row that
+        // declares it, so the row alone cannot tell which test file builds the
+        // case: the node's location names it (see [LuaUnitTestLocator]).
+        if (configureGeneratedCaseFromTree(context, configuration)) {
+            return true
+        }
+        return configureFor(sourceElement.get(), configuration)
+    }
+
+    /**
+     * Builds the configuration of a tree node whose location is a data row: the
+     * case of the generator file the node belongs to, not the data module as a
+     * plain Lua script (which would run no test and open no tests tree).
+     */
+    private fun configureGeneratedCaseFromTree(
+        context: ConfigurationContext,
+        configuration: LuaUnitRunConfiguration
+    ): Boolean {
+        val location = context.location as? LuaUnitSourceLocation ?: return false
+        val suite = location.generatedSuite ?: return false
+        val caseName = location.generatedCase ?: return false
+        val file = try {
+            Path.of(suite)
+        } catch (e: Exception) {
+            return false
+        }
+        configuration.configureDataCases(listOf(file to caseName))
+        return true
+    }
 
     /**
      * Fills [configuration] for the element under the caret. The gutter marker
@@ -117,6 +146,16 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
     }
 
     override fun isConfigurationFromContext(configuration: LuaUnitRunConfiguration, context: ConfigurationContext): Boolean {
+        (context.location as? LuaUnitSourceLocation)?.let { location ->
+            val suite = location.generatedSuite
+            val caseName = location.generatedCase
+            if (suite != null && caseName != null) {
+                // A tree node of a generated case: the configuration is the one
+                // that runs exactly this case of this generator file.
+                val target = "$suite\u0000$caseName"
+                return configuration.selectedCases == listOf(target)
+            }
+        }
         val element = context.psiLocation ?: return false
         val file = element.containingFile ?: return false
         val path = Path.of(file.virtualFile?.path ?: return false)
