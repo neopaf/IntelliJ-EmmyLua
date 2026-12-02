@@ -875,7 +875,21 @@ class LuaUnitTestConsole(
     private fun caseProxyOf(suite: LuaUnitSuite, case: LuaUnitNode.Case): SMTestProxy {
         val source = case.source
         val locationUrl = when {
-            source != null -> "file:///" + absolutePathOf(source.file).trimStart('/') + ":${source.line}"
+            source != null -> {
+                var url = "file:///" + absolutePathOf(source.file).trimStart('/') + ":${source.line}"
+                // A generated case lives in a data module, but it runs in the
+                // test file that builds it from the row. The node keeps the row
+                // as its location (a double-click opens the declaration) and
+                // names the generator and the case after it, so the tree's
+                // "Run 'X'" starts that case instead of the data module as a
+                // plain Lua script.
+                if (case.generated && !sameFile(source.file, suite.file)) {
+                    url += LuaUnitTestLocator.GENERATED_CASE_MARK +
+                        absolutePathOf(suite.file) +
+                        LuaUnitTestLocator.GENERATED_CASE_MARK + case.name
+                }
+                url
+            }
             else -> null
         }
         // The proxy is named by the full test name: the short name is only

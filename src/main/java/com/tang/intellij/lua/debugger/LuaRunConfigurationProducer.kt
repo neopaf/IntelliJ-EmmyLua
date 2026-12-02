@@ -55,6 +55,18 @@ class LuaRunConfigurationProducer : LazyRunConfigurationProducer<LuaAppRunConfig
                 return false
             }
         }
+        // A data module of a suite (a table of `id = "..."` rows its test files
+        // build cases from) is no script of its own: running the module would
+        // execute no test and open no tests tree. Its rows belong to the suite
+        // files and are started from the tests tree or the gutter markers.
+        if (manifest != null) {
+            val manifestRoot = com.tang.intellij.lua.debugger.luaunit.LuaUnitProjectRoot.of(manifest)
+            if (manifestRoot != null && com.tang.intellij.lua.debugger.luaunit.LuaUnitDataSources
+                    .find(manifest, path, manifestRoot).isNotEmpty()
+            ) {
+                return false
+            }
+        }
 
         luaAppRunConfiguration.debuggerType = DebuggerType.Mob
         luaAppRunConfiguration.file = LuaFileUtil.getShortPath(element.project, containingFile.virtualFile)
