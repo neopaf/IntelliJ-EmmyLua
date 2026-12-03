@@ -192,11 +192,23 @@ class LuaUnitTestLocator : SMTestLocator {
         }
         val virtualFile = findFile(project, file) ?: return null
         val psiFile = PsiManager.getInstance(project).findFile(virtualFile) ?: return null
-        // The PSI element at the case's own line, not the file: the platform
-        // builds the "Run 'X'" / "Debug 'X'" entry of the tree from the
-        // location's element, and a whole-file element would start the entire
-        // suite instead of the case the node stands for.
-        val element = elementAtLine(psiFile, line) ?: psiFile
+        // A case always has a line; a reference without one opens the file at
+        // its first line and is not a case (fixture frames go through here).
+        val element = elementAtLine(psiFile, line)
+            ?: if (line <= 1 && !reference.contains(':')) {
+                // No line given: any element will do, the navigatable is the
+                // line-based one below.
+                com.intellij.psi.util.PsiTreeUtil.getDeepestFirst(psiFile)
+            } else {
+                // A case (or a row) whose line has no element must NOT fall
+                // back to the whole file: the platform builds the "Run 'X'"
+                // entry of the tree from the location's element, and a
+                // whole-file element of a data module starts it as a plain
+                // Lua script. Refusing the location leaves the node without
+                // a Run entry of its own, which is exactly right — its run is
+                // the generated case's, not the module's.
+                return null
+            }
         return LuaUnitSourceLocation(
             element, project, virtualFile, (line - 1).coerceAtLeast(0),
             generatedSuite, generatedCase
