@@ -131,11 +131,6 @@ object LuaUnitSymbols {
                         // that is where the gutter marker and the tests tree
                         // point, and where a click must land.
                         val line = if (entry.idLine > 0) entry.idLine else entry.line
-                        if (entry.ignored) {
-                            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-                                "symbol: ${entry.owner}:${entry.shortName} source=${entry.line} id=${entry.idLine} chosen=$line"
-                            )
-                        }
                         result.getOrPut(name) {
                             Symbol(name, presentable, display, entry.file, line, entry.ignored)
                         }

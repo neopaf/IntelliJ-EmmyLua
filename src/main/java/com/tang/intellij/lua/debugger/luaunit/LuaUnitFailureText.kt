@@ -15,6 +15,9 @@ object LuaUnitFailureText {
     private val VALUE_EXPECTED = Regex("""(?m)^expected:\s*(?!$)(.+)$""")
     private val VALUE_ACTUAL = Regex("""(?m)^actual:\s*(.+)$""")
 
+    /** One `file:line:` prefix of a wrapped message; the reason follows the last one. */
+    private val ADDRESS_PREFIX = Regex("""[^\s:]+\.(?:lua|json|txt|xml|yaml|yml)(?:\.txt)?:\d+:\s*""")
+
     /** The two compared values, each clipped: `(expected, actual)`. */
     fun parts(failure: LuaUnitRunIndex.CaseResult): Pair<String, String>? {
         val expected = failure.expected ?: return null
@@ -24,6 +27,9 @@ object LuaUnitFailureText {
 
     fun text(failure: LuaUnitRunIndex.CaseResult): String {
         parts(failure)?.let { return "${it.first} → ${it.second}" }
+        // The reason the console reported (`here`) wins over the case's own
+        // message: a caught and re-raised error keeps the real text only there.
+        failure.failureText.takeIf { it.isNotEmpty() }?.let { return it }
         val message = failure.message
         val exp = VALUE_EXPECTED.find(message)?.groupValues?.get(1)?.trim()
             ?: Regex("""(?m)^expected:\s*\n\s*(.+)""").find(message)?.groupValues?.get(1)?.trim()
@@ -102,9 +108,24 @@ object LuaUnitFailureText {
      * message starts with `file:line: Test failed: NAME: field`; the file, the
      * line, the marker and the case name only repeat what the editor already
      * shows, so the last segment of that first line is kept.
+     *
+     * <p>A re-raised error names its positions one after another
+     * (`diam_common.lua:2982: hda_common.lua:34: here`): every `file:line:`
+     * prefix is a place the editor can show, so only the tail of the last one
+     * is the reason itself (`here`).
      */
     private fun essence(message: String): String {
         var line = message.lineSequence().firstOrNull().orEmpty().trim()
+        // The deepest position anywhere in the message: its tail is the reason.
+        for (candidate in message.lineSequence()) {
+            val prefixes = ADDRESS_PREFIX.findAll(candidate).toList()
+            if (prefixes.isNotEmpty()) {
+                val tail = candidate.substring(prefixes.last().range.last + 1).trim()
+                if (tail.isNotEmpty()) {
+                    return tail
+                }
+            }
+        }
         line = line.replace(Regex("""^\S+\.lua:\d+:\s*"""), "")
         val at = line.indexOf("Test failed:")
         if (at >= 0) {
