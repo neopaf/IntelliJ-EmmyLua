@@ -33,38 +33,43 @@ import javax.swing.Icon
 
 /** The label of a stack step: up to the caller or down to the callee. */
 private fun stackTitle(up: Boolean): String =
-    if (up) "Go Up the Call Stack" else "Go Down the Call Stack"
+    if (up) "Up the Call Stack" else "Down the Call Stack"
 
 /** The icon of a stack step: the two arrows of the gutter marks. */
 private fun stackIcon(up: Boolean): Icon =
     if (up) AllIcons.Actions.MoveUp else AllIcons.Actions.MoveDown
 
-/** The step on the line under the caret, or null when the line has none. */
-private fun stepAtCaret(
+/** The step on [line] (1-based), or null when the line has none. */
+private fun stepAtLine(
     project: Project,
     editor: Editor,
     file: PsiFile,
+    line: Int,
     up: Boolean
 ): LuaUnitRunIndex.CallLink? {
     val virtualFile = file.virtualFile ?: return null
-    val offset = editor.caretModel.offset
-    if (offset < 0 || offset > editor.document.textLength) {
+    if (line < 1 || line > editor.document.lineCount) {
         return null
     }
-    val line = editor.document.getLineNumber(offset) + 1
     return LuaUnitCallStack.linkAt(project, editor.document, virtualFile.path, line, up)
 }
+
+/** The line (1-based) the caret stands on. */
+private fun caretLine(editor: Editor): Int =
+    editor.document.getLineNumber(editor.caretModel.offset) + 1
 
 /**
  * The two steps of a failure's stack as editor actions and as context actions
  * (`Alt+Enter`): up to the caller, down to the callee.
  *
  * <p>The same steps the gutter arrows offer, reachable without the mouse and
- * usable from the keyboard: the actions carry `Cmd+Option+Up/Down`, keys the
- * macOS keymaps leave free (the platform's `Ctrl+Up/Down` are the editor's
- * scroll and the lookup, and `Alt+Up/Down` selects a word). Every entry is
- * enabled only on a line a frame of the shown stack stands on, so the keys do
- * their platform job everywhere else.
+ * usable from the keyboard: the actions carry `Ctrl+Alt+PageUp/PageDown`, free
+ * in the platform keymaps of every OS. The keys the pair used to carry
+ * (`Cmd+Option+Up/Down`) belong to the platform's "Switch frames from anywhere
+ * in the IDE", which is live while a debug session exists and takes the keys
+ * even when the editor has the focus. Every entry is enabled only on a line a
+ * frame of the shown stack stands on, so the keys do their platform job
+ * everywhere else.
  *
  * <p>Which stack is shown is decided by [LuaUnitRunIndex.activeCaseKey] — the
  * case the user last opened from the test tree (see [LuaUnitCallStack]).
@@ -100,7 +105,11 @@ abstract class LuaUnitStackAction(
             val file = e.getData(CommonDataKeys.PSI_FILE)
                 ?: PsiDocumentManager.getInstance(project).getPsiFile(editor.document)
                 ?: return@runReadAction null
-            stepAtCaret(project, editor, file, up)
+            // A right click does not move the caret, and the PSI element the
+            // menu carries may start above the clicked line: the line is the
+            // one under the mouse of the menu, the caret's for a key.
+            val line = LuaUnitMenuLine.of(e, editor)
+            stepAtLine(project, editor, file, line, up)
         }
 }
 
@@ -134,13 +143,13 @@ abstract class LuaUnitStackIntention(
         IntentionPreviewInfo.EMPTY
 
     override fun isAvailable(project: Project, editor: Editor, file: PsiFile): Boolean =
-        stepAtCaret(project, editor, file, up) != null
+        stepAtLine(project, editor, file, caretLine(editor), up) != null
 
     override fun invoke(project: Project, editor: Editor?, file: PsiFile?) {
         if (editor == null || file == null) {
             return
         }
-        val link = stepAtCaret(project, editor, file, up) ?: return
+        val link = stepAtLine(project, editor, file, caretLine(editor), up) ?: return
         LuaUnitCallStack.navigate(project, link)
     }
 }

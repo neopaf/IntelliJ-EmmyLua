@@ -49,7 +49,11 @@ object LuaUnitHighlights {
         running = true
         // The stack marks belong to the case the user opened from the previous
         // run's tree: the new run has not chosen one yet.
-        LuaUnitRunIndex.getInstance(project).clearActiveCase()
+        val index = LuaUnitRunIndex.getInstance(project)
+        index.clearActiveCase()
+        // The results of the previous run are gone: the editor shows the cases
+        // of this run as they finish, never the old ones beside them.
+        index.clearCases()
         refresh(project, "run started")
     }
 
@@ -109,12 +113,14 @@ object LuaUnitHighlights {
      * Drops the stamps the inlay hints were built for and restarts the daemon
      * pass that paints the line markers. Runs on the EDT.
      *
-     * <p>One restart: since 2024.1 the hints pass is restarted by the daemon
-     * itself, and asking for both restarted it twice — the gutter was repainted
-     * between the two passes, and the second arrow of a line appeared a moment
-     * after the first one.
+     * <p>The inlay pass is restarted on its own as well: the hints remember
+     * the modification stamp they were built for, and a case chosen in the
+     * tests tree changes no PSI — the daemon restart alone keeps the old
+     * stamps and the hint keeps the name (or the count) of the previous case.
      */
     private fun restartMarks(project: Project, reason: String) {
+        com.intellij.codeInsight.daemon.impl.InlayHintsPassFactoryInternal.Companion
+            .restartDaemonUpdatingHints(project)
         com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project)
             .restart("LuaUnit: $reason")
     }

@@ -69,15 +69,10 @@ abstract class LuaUnitFailureAction(
             val project = e.project ?: return@runReadAction emptyList()
             val file = e.getData(CommonDataKeys.PSI_FILE) ?: return@runReadAction emptyList()
             val editor = e.getData(CommonDataKeys.EDITOR) ?: return@runReadAction emptyList()
-            // A right click does not move the caret: the element under the
-            // pointer is what the context menu is about, the caret is the
-            // keyboard's.
-            val offset = e.getData(CommonDataKeys.PSI_ELEMENT)?.textOffset
-                ?: editor.caretModel.offset
-            if (offset < 0 || offset > editor.document.textLength) {
-                return@runReadAction emptyList()
-            }
-            val line = editor.document.getLineNumber(offset) + 1
+            // A right click does not move the caret, and the PSI element the
+            // menu carries may start above the clicked line: the line is the
+            // one under the mouse of the menu, the caret's for a key.
+            val line = LuaUnitMenuLine.of(e, editor)
             LuaUnitFailureInlayHints.failuresAt(project, file, line)
         }
 }
@@ -96,20 +91,5 @@ class LuaUnitShowDiffAction : LuaUnitFailureAction(
         failures: List<LuaUnitRunIndex.CaseResult>
     ) {
         LuaUnitFailureInlayHints.showDiff(project, failures)
-    }
-}
-
-/** The tests of the line, the same list a click on the hint's suffix opens. */
-class LuaUnitShowTestsAction : LuaUnitFailureAction(
-    "Show Tests...",
-    "Show the tests whose failures are marked on this line"
-) {
-    override fun accepts(failure: LuaUnitRunIndex.CaseResult): Boolean = true
-
-    override fun perform(
-        project: com.intellij.openapi.project.Project,
-        failures: List<LuaUnitRunIndex.CaseResult>
-    ) {
-        LuaUnitFailureInlayHints.showTests(project, failures)
     }
 }

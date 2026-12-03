@@ -146,6 +146,19 @@ class LuaUnitTestConsole(
      */
     private val runResults = LinkedHashMap<String, LuaUnitRunIndex.CaseResult>()
 
+    /**
+     * Publishes the cases the run has finished so far, at most once a second:
+     * a long run must show its failures as they come, not keep the editor
+     * silent until the last suite is over. The alarm coalesces the events of
+     * a fast suite into one publish.
+     */
+    private val publishAlarm = com.intellij.util.Alarm(
+        com.intellij.util.Alarm.ThreadToUse.POOLED_THREAD, configuration.project
+    )
+
+    /** True once a portion of this run has been published. */
+    private var progressPublished = false
+
     /** Port of the mobdebug server under Debug, null otherwise. */
     @Volatile
     var debugPort: Int? = null
@@ -625,6 +638,8 @@ class LuaUnitTestConsole(
     ): List<ProcessHandler> {
         // The run begins: the marks of the previous one must not be read as
         // this run's results while it goes.
+        progressPublished = false
+        publishAlarm.cancelAllRequests()
         LuaUnitHighlights.start(configuration.project)
         if (debugPort != null) {
             val handlers = ArrayList<ProcessHandler>(suites.size)
@@ -1039,6 +1054,36 @@ class LuaUnitTestConsole(
             return
         }
         applyCaseFinished(node, suite, name, failure, fixtures)
+        scheduleProgressPublish()
+    }
+
+    /**
+     * Asks for the finished cases to be published a second from now: the
+     * editor shows a long run's failures while it still goes. The request is
+     * coalesced — a suite that finishes a case every millisecond is published
+     * once a second, not a thousand times.
+     */
+    private fun scheduleProgressPublish() {
+        publishAlarm.cancelAllRequests()
+        publishAlarm.addRequest({ publishProgress() }, 1000)
+    }
+
+    /** Publishes what the run has finished so far and repaints the marks. */
+    private fun publishProgress() {
+        val results = synchronized(lock) { ArrayList(runResults.values) }
+        if (results.isEmpty()) {
+            return
+        }
+        val project = configuration.project
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || !LuaUnitHighlights.isRunning()) {
+                return@invokeLater
+            }
+            val newRun = !progressPublished
+            progressPublished = true
+            LuaUnitRunIndex.getInstance(project).publish(results, newRun)
+            LuaUnitHighlights.refreshMarks(project, "run progress")
+        }
     }
 
     /** Puts a finished case onto its node: the red/green state and the output. */
@@ -1547,7 +1592,12 @@ class LuaUnitTestConsole(
             }
             val log = com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
             val started = System.currentTimeMillis()
-            LuaUnitRunIndex.getInstance(project).publish(results)
+            publishAlarm.cancelAllRequests()
+            // The run's first portion (or the whole run, when it was short
+            // enough to have none) takes the number: the cases published
+            // while it went keep it.
+            LuaUnitRunIndex.getInstance(project).publish(results, newRun = !progressPublished)
+            progressPublished = true
             log.info("publish: ${results.size} results")
             // The code vision, the inlay hints and the fixture panels are
             // cached per editor and know nothing about the index: each of them

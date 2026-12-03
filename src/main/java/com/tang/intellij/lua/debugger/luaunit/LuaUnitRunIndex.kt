@@ -144,7 +144,7 @@ class LuaUnitRunIndex(private val project: Project) :
         @Transient
         var stack: MutableList<StackFrame> = ArrayList()
 
-        fun key(): String = testFile + "\u0000" + caseName
+        fun key(): String = canonical(testFile) + "\u0000" + caseName
     }
 
     /**
@@ -229,6 +229,19 @@ class LuaUnitRunIndex(private val project: Project) :
         activeKey = null
     }
 
+    /**
+     * Drops every result of the previous runs: the marks of the run that is
+     * about to start must not be read as its own. The caches that group the
+     * cases by file go with them.
+     */
+    @Synchronized
+    fun clearCases() {
+        state.cases = ArrayList()
+        directoryCache = null
+        lineCache = emptyMap()
+        stackCache = emptyMap()
+    }
+
     override fun getState(): State = state
 
     override fun loadState(state: State) {
@@ -271,14 +284,18 @@ class LuaUnitRunIndex(private val project: Project) :
      * replaces its previous record (the newest result wins), the rest stay.
      */
     @Synchronized
-    fun publish(results: Collection<CaseResult>) {
+    fun publish(results: Collection<CaseResult>, newRun: Boolean = true) {
         if (results.isEmpty()) {
             return
         }
         // One number for the whole run: every case it executed carries it, and
         // the cases of the previous runs keep theirs — a line covered by some
-        // of its cases only is told apart from a fully covered one.
-        state.runCounter += 1
+        // of its cases only is told apart from a fully covered one. The cases
+        // of a run still going are published in portions: they must keep the
+        // number of its first portion, or the line would see only the last one.
+        if (newRun) {
+            state.runCounter += 1
+        }
         val runId = state.runCounter
         val merged = LinkedHashMap<String, CaseResult>()
         for (case in state.cases) {

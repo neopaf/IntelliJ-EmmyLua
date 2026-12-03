@@ -60,9 +60,9 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         sink: InlayHintsSink
     ): InlayHintsCollector {
         val virtualFile = file.virtualFile ?: return EmptyCollector()
-        if (LuaUnitHighlights.isRunning()) {
-            return EmptyCollector()
-        }
+        // The cases of a run still going are shown as they finish: the run
+        // publishes its results in portions, and waiting for the last one is
+        // what made a long run silent.
         val index = LuaUnitRunIndex.getInstance(file.project)
         val path = LuaUnitRunIndex.canonical(virtualFile.path)
         if (!index.hasResultsFor(path)) {
@@ -193,19 +193,45 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 // last one may hide the others), and the `-- ` prefix, the
                 // icon and the text must read as one mark anyway.
                 //
-                // Only a failed assertion is a link: it opens the diff, so it
-                // is drawn in the scheme's link colour and underlined. An
-                // `error()` has no diff to open: its text is plain bright red,
-                // with no underline and no hand cursor to promise a click. A
-                // line with several failures is a link too: a click lets the
-                // user pick the one behind `(+n errors)`.
+                // Only a failed assertion is a link: it opens the platform's
+                // list of the line's tests, so it is drawn in the scheme's link
+                // colour and underlined. An `error()` has no diff to open: its
+                // text is plain bright red, with no underline and no hand
+                // cursor to promise a click.
                 val diff = site.failure.expected != null && site.failure.actual != null
-                val clickable = diff || site.others.isNotEmpty()
                 val values = LuaUnitFailureText.values(site.failure)
                 // Every failure of the line, this one included: the count is
                 // in the suffix at the end of the hint, for a comparison and an
                 // error() alike.
                 val count = site.others.size + 1
+                // The case the reader came to from the run/debug tree: its own
+                // short name says which test the hint is about, the count of
+                // the line says nothing to that reader.
+                val activeKey = index.activeCaseKey()
+                val activeName = if (activeKey != null && site.failure.key() == activeKey) {
+                    shortNameOf(site.failure)
+                } else {
+                    null
+                }
+                // One text for every failure of the line says what broke; two
+                // different ones say nothing at all — the hint then hides them
+                // and points to the list of the line's tests instead.
+                // A case chosen in the run/debug tree is the one the reader
+                // looks at: its own text is shown even when the other failures
+                // of the line say something else.
+                val mixed = count > 1 && activeName == null &&
+                    (listOf(site.failure) + site.others)
+                        .map { LuaUnitFailureText.text(it) }
+                        .distinct()
+                        .size > 1
+                val shownValues = if (mixed) null else values
+                val label = when {
+                    mixed -> "Click here/tree to select test ($count)"
+                    values == null -> site.text
+                    else -> ""
+                }
+                val shownCount = if (mixed) 1 else count
+                val shownName = if (mixed) null else activeName
                 // A long line leaves no room for the hint after the code: it
                 // goes above the line instead of running off the screen. The
                 // hint above starts in the column its line starts in (the same
@@ -217,7 +243,13 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 // How much room the hint itself takes: the line is "long"
                 // only when the code and the hint together do not fit the
                 // visible area, not merely because the line is wide.
-                val hintWidth = hintWidthOf(editor, site, values, count)
+                //
+                // The width is measured without the name of the chosen case:
+                // that name appears a moment after the file opens (the choice
+                // is made when the platform asks for the failure's place), and
+                // a hint that moves to the top as the name arrives is a blink.
+                // Without the name the decision is the same on both passes.
+                val hintWidth = hintWidthOf(editor, site, label, shownValues, shownCount, null)
                 val top = site.line != site.failure.declarationLine &&
                     isLongLine(editor, document, site.line, hintWidth)
                 val indentWidth = if (top) {
@@ -249,37 +281,39 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     if (top) 0 else LuaUnitInlayText.baseline(editor),
                     indentWidth,
                     if (top) "-- " else " -- ",
-                    if (values == null) site.text else "",
+                    label,
                     // Only a comparison underlines the difference it shows: an
                     // error() stays plain red, and only the count is a link.
-                    diff,
+                    if (mixed) false else diff,
                     // An error() leads to the test: its text is underlined
                     // like any other link.
-                    values == null,
-                    values,
-                    count,
+                    if (mixed) true else values == null,
+                    shownValues,
+                    shownCount,
+                    shownName,
                     // The suffix leads to the tests only when the hint is not
                     // already on the declaration: there, the hint is where the
                     // tests are.
-                    site.line != site.failure.declarationLine
+                    !mixed && site.line != site.failure.declarationLine,
+                    // A mixed line's text is a link of the scheme's own colour.
+                    mixed
                 )
                 val shown = factory.mouseHandling(
                     presentation,
                     object : InlayPresentationFactory.ClickListener {
                         override fun onClick(event: MouseEvent, translated: Point) {
-                            if (presentation.suffixClickable &&
+                            // The suffix (the count or the case's name) is the
+                            // way to the line's tests; the text of a comparison
+                            // is its diff — one opens at once, several ask
+                            // which one. Both lists are the plugin's own, and
+                            // both open at the pointer, where the click was.
+                            val inSuffix = presentation.suffixClickable &&
                                 translated.x >= presentation.suffixStart
-                            ) {
-                                openTests(site)
-                            } else if (values == null) {
-                                // An error() has no diff: its text is the way
-                                // to the test, never a list of diffs.
-                                openTests(site)
-                            } else if (clickable) {
-                                // A comparison is already where the test is:
-                                // its text opens the diff (or the list of
-                                // them), never the way to the test.
-                                openDetails(site)
+                            val failures = listOf(site.failure) + site.others
+                            if (!inSuffix && diff) {
+                                LuaUnitFailureInlayHints.showDiff(project, failures, atMouse = true)
+                            } else {
+                                LuaUnitFailureInlayHints.showTests(project, failures, atMouse = true)
                             }
                         }
                     },
@@ -297,14 +331,16 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         /**
          * How much width the hint of [site] takes, roughly: the `--`, the
          * icon, the text (the shared and own parts of a comparison's values in
-         * the editor's own font, the actual one bold) and the ` (N tests)`
-         * suffix.
+         * the editor's own font, the actual one bold) and its suffix — the
+         * short name of the case or the count of the line.
          */
         private fun hintWidthOf(
             editor: Editor,
             site: Site,
+            label: String,
             values: LuaUnitFailureText.Values?,
-            count: Int
+            count: Int,
+            activeName: String?
         ): Int {
             val plain = java.awt.Canvas().getFontMetrics(
                 editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
@@ -314,7 +350,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     .deriveFont(java.awt.Font.BOLD)
             )
             val body = if (values == null) {
-                plain.stringWidth(site.text)
+                plain.stringWidth(label)
             } else {
                 // The pieces of a value sit flush: the ink of one run is
                 // narrower than the sum of its metrics, but the hint is only
@@ -324,7 +360,13 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     plain.stringWidth(values.expected) +
                     bold.stringWidth(values.actual)
             }
-            val suffix = if (count > 1) plain.stringWidth(" ($count tests)") else 0
+            val suffix = if (activeName != null) {
+                plain.stringWidth(" ($activeName)")
+            } else if (count > 1) {
+                plain.stringWidth(" ($count tests)")
+            } else {
+                0
+            }
             // The icon of the status and the gaps around it.
             return plain.stringWidth(" -- ") + 20 + body + suffix
         }
@@ -445,6 +487,25 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     lines[site.line] = Site(known.line, known.text, known.failure, others)
                 }
             }
+            // The case the reader came to from the run/debug tree is the one
+            // the hint shows first: its values are what the user has just
+            // clicked. The other failures of the line stay behind the count.
+            val active = index.activeCaseKey()
+            if (active != null) {
+                for ((line, site) in lines) {
+                    if (site.failure.key() == active) {
+                        continue
+                    }
+                    val all = listOf(site.failure) + site.others
+                    val first = all.firstOrNull { it.key() == active } ?: continue
+                    lines[line] = Site(
+                        site.line,
+                        textFor(first),
+                        first,
+                        all.filter { it !== first }
+                    )
+                }
+            }
             return lines.values.filter { it.line in 1..lineCount }
         }
 
@@ -479,6 +540,12 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         /** The icon of the test tree: a failed assertion or an error. */
         private fun iconOf(failure: LuaUnitRunIndex.CaseResult): javax.swing.Icon =
             LuaUnitStatusIcons.resultIcon(failure.comparison)
+
+        /** The short name of a case: its own part without the suite. */
+        private fun shortNameOf(failure: LuaUnitRunIndex.CaseResult): String {
+            val name = failure.displayName.ifEmpty { failure.caseName }
+            return name.substringAfterLast('.')
+        }
 
         /** `Expected 200, got 403`, shortened when the message is long. */
         private fun textFor(failure: LuaUnitRunIndex.CaseResult): String =
@@ -568,7 +635,14 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         private val labelLink: Boolean = false,
         private val values: LuaUnitFailureText.Values? = null,
         private val count: Int = 1,
-        val suffixClickable: Boolean = false
+        /**
+         * The short name of the case the reader came to from the run/debug
+         * tree: the hint then ends with it instead of the count of the line.
+         */
+        private val testName: String? = null,
+        val suffixClickable: Boolean = false,
+        /** True when the label itself is a link of the scheme's link colour. */
+        private val labelLinkColor: Boolean = false
     ) : com.intellij.codeInsight.hints.presentation.BasePresentation() {
 
         /** What one piece of a value is: the shared part, or one side's own. */
@@ -658,7 +732,11 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             get() = segments.sumOf { segmentWidth(it) }
 
         private val suffix: String
-            get() = if (count > 1) " ($count tests)" else ""
+            get() = when {
+                testName != null -> " ($testName)"
+                count > 1 -> " ($count tests)"
+                else -> ""
+            }
 
         private val suffixWidth: Int get() = metrics.stringWidth(suffix)
 
@@ -701,13 +779,14 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             } else {
                 val textX = indent + prefixWidth + iconWidth + 2
                 val labelInk = inkOf(label, font)
+                val labelColor = if (labelLinkColor) LuaUnitErrorColors.link else LuaUnitErrorColors.text
                 g.font = font
-                g.color = LuaUnitErrorColors.text
+                g.color = labelColor
                 g.drawString(label, textX, baseline)
                 val end = textX + labelInk.x + labelInk.width
-                drawSuffix(g, end, baseline, LuaUnitErrorColors.text, false)
+                drawSuffix(g, end, baseline, labelColor, false)
                 if (labelLink) {
-                    g.color = LuaUnitErrorColors.text
+                    g.color = labelColor
                     g.drawLine(textX + labelInk.x, baseline + 1, end + suffixWidth, baseline + 1)
                 }
                 g.color = oldColor
@@ -837,22 +916,48 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 ?.takeIf { it.isValid }
         }
 
+        /** The case the user came to from the test tree, when it is one of [failures]. */
+        private fun chosenCase(
+            project: Project,
+            failures: List<LuaUnitRunIndex.CaseResult>
+        ): LuaUnitRunIndex.CaseResult? {
+            val active = LuaUnitRunIndex.getInstance(project).activeCaseKey() ?: return null
+            return failures.firstOrNull { it.key() == active }
+        }
+
         /**
-         * The diff of the failures of one line: the same pair of values shows
-         * the same diff, so the list is asked for only when they differ.
+         * The diff of the failures of one line.
+         *
+         * <p>The case the reader came to from the run/debug tree is shown alone:
+         * the question would ask what the user has just chosen. A file opened in
+         * any other way asks which diff to show when more than one test failed
+         * there with different values — one line of a loop, a data row of two
+         * generators. The same pair of values on every failure is one diff.
          */
-        fun showDiff(project: Project, failures: List<LuaUnitRunIndex.CaseResult>) {
+        fun showDiff(
+            project: Project,
+            failures: List<LuaUnitRunIndex.CaseResult>,
+            atMouse: Boolean = false
+        ) {
             if (failures.isEmpty()) {
                 return
             }
+            val chosen = chosenCase(project, failures)
+            if (chosen != null) {
+                showFailureDetails(project, chosen)
+                return
+            }
+            if (failures.size == 1) {
+                showFailureDetails(project, failures.first())
+                return
+            }
+            // The same pair of values is one diff: there is nothing to ask.
             val first = failures.first()
-            val same = failures.size == 1 || (
-                first.expected != null && first.actual != null && failures.all {
-                    it.expected == first.expected &&
-                        it.actual == first.actual &&
-                        it.fixturePath == first.fixturePath
-                }
-                )
+            val same = first.expected != null && first.actual != null && failures.all {
+                it.expected == first.expected &&
+                    it.actual == first.actual &&
+                    it.fixturePath == first.fixturePath
+            }
             if (same) {
                 showFailureDetails(project, first)
                 return
@@ -867,7 +972,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 })
                 .setItemChosenCallback { showFailureDetails(project, it) }
                 .createPopup()
-                .let { popup -> showPopup(project, popup) }
+                .let { popup -> showPopup(project, popup, atMouse) }
         }
 
         /**
@@ -875,8 +980,23 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
          * placed by the focused window, which may belong to another project:
          * closing it then brings that project forward. Anchored to the editor
          * of this project, the popup comes and goes where the user works.
+         *
+         * <p>A click on a hint opens its list at the pointer: the reader's hand
+         * is already there, and a list thrown into the middle of the screen
+         * makes the eye and the mouse travel.
          */
-        private fun showPopup(project: Project, popup: com.intellij.openapi.ui.popup.JBPopup) {
+        private fun showPopup(
+            project: Project,
+            popup: com.intellij.openapi.ui.popup.JBPopup,
+            atMouse: Boolean = false
+        ) {
+            if (atMouse) {
+                val pointer = java.awt.MouseInfo.getPointerInfo()?.location
+                if (pointer != null) {
+                    popup.show(com.intellij.ui.awt.RelativePoint(pointer))
+                    return
+                }
+            }
             val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
                 .selectedTextEditor
             if (editor != null) {
@@ -892,8 +1012,19 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
          * Declaration) and of the hint's suffix: the test itself is what the
          * user asks for here, not the place it failed at.
          */
-        fun showTests(project: Project, failures: List<LuaUnitRunIndex.CaseResult>) {
+        fun showTests(
+            project: Project,
+            failures: List<LuaUnitRunIndex.CaseResult>,
+            atMouse: Boolean = false
+        ) {
             if (failures.isEmpty()) {
+                return
+            }
+            // The case chosen in the run/debug tree is not asked about: the
+            // click goes to its declaration, as a line with one test does.
+            val chosen = chosenCase(project, failures)
+            if (chosen != null) {
+                openDeclaration(project, chosen)
                 return
             }
             if (failures.size == 1) {
@@ -910,7 +1041,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 })
                 .setItemChosenCallback { openDeclaration(project, it) }
                 .createPopup()
-                .let { popup -> showPopup(project, popup) }
+                .let { popup -> showPopup(project, popup, atMouse) }
         }
 
         /**
@@ -1121,9 +1252,11 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
 
     /**
      * One line of the "select test to show diff" list: the compared values
-     * around the icon of the test tree, split the way the editor hint splits
-     * them — what both values share is dimmed, the difference keeps the look
-     * of the value (the expected in the link colour, the actual bold and red).
+     * around the icon of the test tree, drawn the way the editor hint draws
+     * them — what both values share is dimmed, the icon separates the expected
+     * value from the actual one (the expected in the link colour, the actual
+     * bold and red). The row itself is what the list selects and goes to, so
+     * neither side is underlined like a link of its own.
      */
     private class FailureCellRenderer(private val project: Project) :
         javax.swing.JPanel(),
@@ -1133,7 +1266,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         private val boldFont = font.deriveFont(java.awt.Font.BOLD)
         private val icon = javax.swing.JLabel()
         private val accent = javax.swing.JLabel()
-        /** The values of a comparison, between the icon and the case. */
+        /** The values of a comparison, with the icon between them. */
         private val values = javax.swing.JPanel()
         /** An `error()`: its message after the icon. */
         private val before = javax.swing.JLabel()
@@ -1165,18 +1298,22 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
 
         /**
          * The icon is the separator of a comparison (`expected [icon]
-         * actual`); an `error()` has no two values, so its icon goes first,
-         * as in the editor hint. The order is rebuilt only when it changes.
+         * actual`), so it lives between the two values, inside [values]; an
+         * `error()` has no two values, so its icon goes first, as in the
+         * editor hint. The order is rebuilt only when it changes.
          */
         private fun layoutFor(pair: Boolean) {
             if (pairLayout == pair) {
                 return
             }
             pairLayout = pair
+            // The icon belongs to [values] for a comparison and to this panel
+            // for an `error()`: a component cannot sit in two containers, so it
+            // leaves the one it was in before the order is rebuilt.
+            values.removeAll()
             removeAll()
             if (pair) {
                 add(values)
-                add(icon)
             } else {
                 add(icon)
                 add(before)
@@ -1189,17 +1326,28 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             revalidate()
         }
 
-        /** One piece of a value, in its own colour and font. */
-        private fun segment(text: String, bold: Boolean, color: java.awt.Color?): javax.swing.JLabel =
+        /**
+         * One piece of a value, in its own colour and font. Every piece keeps
+         * an empty line under it, so the common key and the two sides of the
+         * comparison share one height: the list selects the whole row and a
+         * piece is not a link of its own.
+         */
+        private fun segment(
+            text: String,
+            bold: Boolean,
+            color: java.awt.Color?
+        ): javax.swing.JLabel =
             javax.swing.JLabel(text).apply {
                 font = if (bold) this@FailureCellRenderer.boldFont else this@FailureCellRenderer.font
                 foreground = color
+                border = com.intellij.util.ui.JBUI.Borders.emptyBottom(1)
             }
 
         /**
          * The values of a comparison, split exactly as the editor hint splits
-         * them: the shared key dimmed, the value of the expected in the link
-         * colour and of the actual bold and red.
+         * them: the shared key dimmed, the icon of the test tree between the
+         * two values, the value of the expected in the link colour and of the
+         * actual bold and red.
          */
         private fun fillValues(pair: LuaUnitFailureText.Values) {
             values.removeAll()
@@ -1209,6 +1357,9 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             if (pair.expected.isNotEmpty()) {
                 values.add(segment(pair.expected, false, LuaUnitErrorColors.link))
             }
+            // The icon is the separator of the two values, the very look the
+            // editor hint has: the expected on its left, the actual on its right.
+            values.add(icon)
             if (pair.actual.isNotEmpty()) {
                 values.add(segment(pair.actual, true, LuaUnitErrorColors.text))
             }
@@ -1229,7 +1380,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 before.text = ""
                 accent.text = ""
                 icon.icon = LuaUnitFailureInlayHints.failureIcon(failure)
-                icon.border = com.intellij.util.ui.JBUI.Borders.empty(0, 3)
+                icon.border = com.intellij.util.ui.JBUI.Borders.empty(0, 2)
             } else {
                 // An error(): the icon goes first and the message is red, as
                 // in the editor hint. The text is the failure's own message —
