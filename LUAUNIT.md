@@ -202,9 +202,12 @@ not prose — they never become part of a description.
   are all among the fixtures is one link (`cca/*`) that opens a popup with its
   files. The entries come from the last run — a case that has never run shows
   none. The block is an editor inlay, not code vision.
-- A data file a run saw a case open gets a notification panel:
-  `Tests: ✔ TestSuite.test_a, ✖ TestSuite.test_b`. "Show tests..." opens the
-  same list as a popup; a click there goes to the declaration of the case.
+- A data file a run saw a case open gets a notification panel: the links
+  `✔ TestSuite.test_a, ✖ TestSuite.test_b`, the result being the colour of the
+  link (green or red), and `N more` when the list is long. A click on a name
+  goes to the declaration of that case; `N more` opens the rest as a popup.
+  A name every entry shares (`setUp`) is left out — the file alone tells the
+  entries apart — while the Related Symbol list keeps it.
 - The gutter shows the result of the last run next to the declaration of a
   case — the `function TestSuite:test_x()` line, or the `id = "..."` row of a
   generated case. The icons are the ones of the test tree: a green tick for a
@@ -236,24 +239,43 @@ not prose — they never become part of a description.
 - A line with several failures ends with ` (N tests)`: on an assertion line the
   suffix opens the list of tests (`Select test to go to (N)`), whose entry goes
   to the declaration the tree's double-click goes to; on a row's header it is
-  drawn the same way but leads nowhere. With one failure there is no suffix.
-  The same list is behind **Show Tests...** in the context menu and
-  `Alt+Enter`, and the clicks of the hint have the platform's keys:
-  **View assertEquals Difference** (`Command/Ctrl+D`, the key of the
-  platform's Show Diff action) and
-  **Show Tests...** (`Command/Ctrl+B`, the Go to Declaration key). Both are
-  active while the caret stands on a line with a hint; away from it the keys
-  keep their usual meaning (compare with the clipboard, duplicate a line, go to
-  a declaration). The keys are read from the active keymap, so a user's
-  remapping is honoured; `Alt+Enter` prints no key next to an intention (the
-  platform prints only its own Show Intention Actions key), the context menu
-  does. On a declaration line (`function`, `desc`, `id`) the same keys open
-  **Show Fixture**/**Show Fixtures...** — the files the case opened; one goes
-  there at once, several open the list.
-- In a file a case used (a JSON fixture, a module), `Alt+Enter` and the key
-  above offer **Show Test**/**Show Tests...**: the cases that used the file,
-  taken from the same list the notification panel draws in the editor header,
-  one going to its declaration at once and several opening that list.
+  drawn the same way but leads nowhere. With one failure there is no suffix;
+  the case opened from the tree is the exception below.
+- When several tests failed on the same line with **different** texts, the hint
+  hides the texts and reads `Click here/tree to select test (N)` in the link
+  colour; a click opens the list of tests. A case opened from the run/debug
+  tree is the reader's own choice: the hint then always shows that case's text,
+  with its short name in the suffix (`(test_x)` instead of `(N tests)`),
+  however many other failures the line carries.
+- The tests and the fixtures are the platform's **Related Symbol** — the
+  editor's *Go To | Related Symbol...* and `Alt+Enter`, with the platform's own
+  key (the plugin registers no shortcut of its own). A failure line lists the
+  tests behind the hint, a declaration line the fixtures of the case (in
+  alphabetical order), a fixture or a foreign test file the cases that used it.
+  When a case was opened from the run/debug tree, its entry is the only one and
+  the platform goes there at once, without a popup. The declaration of a
+  generated case opens on its `id =` / `desc =` field, never on the opening `{`
+  of the data table.
+- **Show Diff** stands in the root of the editor context menu, before the
+  platform's *Compare with Clipboard*: it opens the failure's diff, or — with
+  several different comparisons on the line and no case chosen in the tree —
+  the list of them (`Select test to show diff (N)`). The platform's own
+  `Command/Ctrl+D` is wrapped on a marked line and does the same; away from
+  such a line it keeps its usual meaning (compare with the clipboard).
+- A click on the hint opens its list at the mouse pointer: the suffix is the
+  list of tests, the text of a comparison its diff. On an `error()` the text is
+  red and underlined and leads to the test; a case known from the tree is never
+  asked about — the click goes straight to it.
+- **Go Up the Call Stack** / **Go Down the Call Stack** (`Ctrl+Alt+PgUp` /
+  `Ctrl+Alt+PgDn`, and the same entries at the end of *Go To* in the context
+  menu) walk the traceback of the case the reader opened from the run/debug
+  tree, frame by frame. Without that choice a line shows no such entries: the
+  line's several failures share it, and the run does not say which trace the
+  user means. The keys can be reassigned in *Settings | Keymap*.
+- The results of a run are published while it still goes, at most once a
+  second: the hints and the gutter icons of the cases finished so far appear
+  during a long run, not only after its last suite. The results of the previous
+  run are dropped when the next one starts.
 - An edit of a line a hint or a fixture block stands on forgets the record of
   that line: the hint and the block disappear at once (an undo does not bring
   them back — the run's result is gone). The `Loading...` panel next to the
@@ -261,9 +283,11 @@ not prose — they never become part of a description.
   description, so it no longer hangs.
 - The hint goes before a trailing `--` comment. A line whose code and hint do
   not fit the visible area keeps the hint above, starting in the line's own
-  column — the blanks and tabs as the editor draws them. A declaration line
-  (`function`, `desc`, `id = ...`) is never marked from above: that place
-  belongs to the fixture block.
+  column — the blanks and tabs as the editor draws them. The decision is made
+  without the chosen case's name, so the hint does not move when the name
+  arrives a moment after the file opens. A declaration line (`function`,
+  `desc`, `id = ...`) is never marked from above: that place belongs to the
+  fixture block.
 - When the expected value of a table comparison is one of the case's own
   fixtures (a file it opened during the run), the diff opens **that file** as
   the Expected side — editable, saving to the file itself — and renders the
@@ -301,7 +325,17 @@ not prose — they never become part of a description.
 - `emmylua_diff.lua` — attaches expected/actual values to assertion messages
   so the IDE can offer the diff viewer.
 - `LuaUnitProtocol` / `LuaUnitOutputConverter` / `LuaUnitTestConsole` — the
-  marker protocol, per-case state machine and the SM test tree.
+  marker protocol, per-case state machine and the SM test tree. The finished
+  cases are published into `LuaUnitRunIndex` in portions, once a second, while
+  the run still goes.
+- `LuaUnitRunIndex` — the run's cases as the editor reads them (last result per
+  case, the case opened from the tree, the published run number).
+- `LuaUnitRelatedSymbols` — the platform's "Related Symbol" entries of a line:
+  the tests behind a hint, the fixtures of a declaration, the cases that used a
+  fixture file. A case opened from the tree is the only entry, and a generated
+  case's element is its `id`/`desc` field.
+- `LuaUnitFailureInlayHints` — the failure hint itself, its suffix, the diff
+  and test lists it opens, and the "Show Diff" entry of the context menu.
 - `LuaUnitJson` / `LuaUnitFixtureMatch` — the JSON reader shared by the
   expected/actual dumps and the fixtures, and the content match that finds the
   one fixture a table comparison's expected value was read from.
