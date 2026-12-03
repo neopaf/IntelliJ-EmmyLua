@@ -46,6 +46,53 @@ internal object LuaUnitCaseLines {
     /** `id = "..."` — the row of a data module that declares a generated case. */
     private val ID_ROW = Regex("""(?<![\p{L}\p{N}_.])id[ \t]*=[ \t]*["']""")
 
+    /**
+     * The text of [line] (1-based) of [document], trimmed. A line number on its
+     * own goes stale on the first edit above it, so everything a run remembers
+     * about a line keeps its text as well.
+     */
+    fun lineText(document: Document, line: Int): String {
+        if (line < 1 || line > document.lineCount) {
+            return ""
+        }
+        return document.getText(
+            TextRange(document.getLineStartOffset(line - 1), document.getLineEndOffset(line - 1))
+        ).trim()
+    }
+
+    /**
+     * The line the stored [text] is on, near the stored [line]: an edit above
+     * moves the text, not the number. 0 when the text is nowhere around — a
+     * rewritten line is not the one the run saw any more.
+     *
+     * <p>The text is looked for around the stored line, but only when it is
+     * there once: two identical lines make the answer a guess, and a guess
+     * would put a mark of an edited line on someone else's line.
+     */
+    fun alignedLine(document: Document, line: Int, text: String): Int {
+        if (text.isEmpty()) {
+            return line
+        }
+        if (lineText(document, line) == text) {
+            return line
+        }
+        var found = 0
+        for (delta in 1..ALIGN_RANGE) {
+            for (candidate in intArrayOf(line - delta, line + delta)) {
+                if (candidate in 1..document.lineCount && lineText(document, candidate) == text) {
+                    if (found != 0) {
+                        return 0
+                    }
+                    found = candidate
+                }
+            }
+        }
+        return found
+    }
+
+    /** How far from the stored line the stored text is looked for. */
+    private const val ALIGN_RANGE = 40
+
     /** A plain Lua identifier (Latin or not, as the case names of a project are). */
     private val PLAIN_NAME = Regex("""[\p{L}_][\p{L}\p{N}_]*""")
 

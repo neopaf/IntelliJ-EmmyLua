@@ -413,7 +413,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 // The line is remembered by its number: an edit above moves it,
                 // and a rewritten (or deleted) assertion is no place for a hint
                 // any more.
-                val line = alignedLine(document, failure.errorLine, failure.errorText)
+                val line = LuaUnitCaseLines.alignedLine(document, failure.errorLine, failure.errorText)
                 if (line < 1) {
                     continue
                 }
@@ -836,7 +836,9 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
 
         /**
          * The tests of the failures of one line: one goes to its declaration at
-         * once, several ask which one.
+         * once, several ask which one. This is the entry of `Cmd+B` (Go to
+         * Declaration) and of the hint's suffix: the test itself is what the
+         * user asks for here, not the place it failed at.
          */
         fun showTests(project: Project, failures: List<LuaUnitRunIndex.CaseResult>) {
             if (failures.isEmpty()) {
@@ -865,8 +867,11 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
          * file than the assertion itself.
          */
         fun openDeclaration(project: Project, failure: LuaUnitRunIndex.CaseResult) {
-            val path = failure.declarationFile
-            val line = failure.declarationLine
+            navigateTo(project, failure.declarationFile, failure.declarationLine)
+        }
+
+        /** Opens [line] (1-based) of the file at [path]. */
+        private fun navigateTo(project: Project, path: String, line: Int) {
             if (path.isEmpty() || line < 1) {
                 return
             }
@@ -877,8 +882,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             val virtualFile = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
                 .refreshAndFindFileByIoFile(file)
                 ?.takeIf { it.isValid } ?: return
-            com.intellij.openapi.fileEditor.OpenFileDescriptor(project, virtualFile, line - 1, 0)
-                .navigate(true)
+            LuaUnitNavigation.open(project, virtualFile, line, true)
         }
 
         /**
@@ -923,7 +927,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 if (failure.errorLine < 1) {
                     continue
                 }
-                if (alignedLine(document, failure.errorLine, failure.errorText) == line) {
+                if (LuaUnitCaseLines.alignedLine(document, failure.errorLine, failure.errorText) == line) {
                     result.add(failure)
                 }
             }
@@ -949,7 +953,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 if (failure.errorFile == failure.declarationFile &&
                     failure.errorLine in 2..document.lineCount
                 ) {
-                    val line = alignedLine(document, failure.errorLine, failure.errorText)
+                    val line = LuaUnitCaseLines.alignedLine(document, failure.errorLine, failure.errorText)
                     if (line > 0) {
                         return line
                     }
@@ -988,7 +992,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 if (failure.errorFile == failure.declarationFile && failure.errorLine > 0 &&
                     failure.errorLine <= document.lineCount
                 ) {
-                    val aligned = alignedLine(document, failure.errorLine, failure.errorText)
+                    val aligned = LuaUnitCaseLines.alignedLine(document, failure.errorLine, failure.errorText)
                     if (aligned > 0) {
                         return aligned
                     }
@@ -1007,7 +1011,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     failure.errorLine > 0 &&
                     failure.errorLine <= document.lineCount
                 ) {
-                    val aligned = alignedLine(document, failure.errorLine, failure.errorText)
+                    val aligned = LuaUnitCaseLines.alignedLine(document, failure.errorLine, failure.errorText)
                     if (aligned > 0) {
                         return aligned
                     }
@@ -1027,57 +1031,10 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 failure.errorLine != failure.declarationLine &&
                 failure.errorLine <= document.lineCount
             ) {
-                alignedLine(document, failure.errorLine, failure.errorText)
+                LuaUnitCaseLines.alignedLine(document, failure.errorLine, failure.errorText)
             } else {
                 failure.declarationLine
             }
-        }
-
-        /**
-         * The line the stored [text] is on, near the stored [line]: an edit
-         * above moves the text, not the number. 0 when the text is nowhere
-         * around — a rewritten case has no assertion to point at any more.
-         */
-        private fun alignedLine(
-            document: com.intellij.openapi.editor.Document,
-            line: Int,
-            text: String
-        ): Int {
-            if (text.isEmpty()) {
-                return line
-            }
-            if (lineText(document, line) == text) {
-                return line
-            }
-            // The text is looked for around the stored line (an edit above
-            // moves it), but only when it is there once: two identical lines
-            // make the answer a guess, and a guess would put the hint of an
-            // edited assertion on someone else's line.
-            var found = 0
-            for (delta in 1..ALIGN_RANGE) {
-                for (candidate in intArrayOf(line - delta, line + delta)) {
-                    if (candidate in 1..document.lineCount && lineText(document, candidate) == text) {
-                        if (found != 0) {
-                            return 0
-                        }
-                        found = candidate
-                    }
-                }
-            }
-            return found
-        }
-
-        /** The text of [line] (1-based), trimmed. */
-        private fun lineText(document: com.intellij.openapi.editor.Document, line: Int): String {
-            if (line < 1 || line > document.lineCount) {
-                return ""
-            }
-            return document.getText(
-                com.intellij.openapi.util.TextRange(
-                    document.getLineStartOffset(line - 1),
-                    document.getLineEndOffset(line - 1)
-                )
-            ).trim()
         }
 
         /** True when the case is declared by an `id` row of a data module. */
@@ -1088,9 +1045,6 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         ): Boolean =
             failure.declarationLine in 1..document.lineCount &&
                 LuaUnitDataRows.idField(file, document, failure.declarationLine) != null
-
-        /** How far from the stored line the assertion text is looked for. */
-        private const val ALIGN_RANGE = 40
 
         /** The leaves the Lua grammar marks a comment with. */
         private val COMMENTS = com.intellij.psi.tree.TokenSet.create(
@@ -1184,7 +1138,8 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 icon.border = com.intellij.util.ui.JBUI.Borders.empty(0, 3)
             } else {
                 // An error(): the icon goes first and the message is red, as
-                // in the editor hint.
+                // in the editor hint. The text is the failure's own message —
+                // what the console reported — not the source line of the frame.
                 before.text = LuaUnitFailureText.text(failure)
                 before.foreground = LuaUnitErrorColors.text
                 accent.text = ""

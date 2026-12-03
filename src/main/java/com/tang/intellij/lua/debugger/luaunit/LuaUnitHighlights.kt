@@ -16,7 +16,6 @@
 
 package com.tang.intellij.lua.debugger.luaunit
 
-import com.intellij.codeInsight.daemon.impl.InlayHintsPassFactoryInternal
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowManager
@@ -48,6 +47,9 @@ object LuaUnitHighlights {
     /** The run begins: hide what the previous one left and drop the caches. */
     fun start(project: Project) {
         running = true
+        // The stack marks belong to the case the user opened from the previous
+        // run's tree: the new run has not chosen one yet.
+        LuaUnitRunIndex.getInstance(project).clearActiveCase()
         refresh(project, "run started")
     }
 
@@ -72,7 +74,7 @@ object LuaUnitHighlights {
             // Inlay hints remember the modification stamp they were built for:
             // a plain daemon restart keeps the old hints, and only this call
             // drops the stamps and runs the passes again.
-            InlayHintsPassFactoryInternal.restartDaemonUpdatingHints(project, "LuaUnit: $reason")
+            restartMarks(project, reason)
             // The fixture links are block inlays of the editor: they are built
             // by this provider, not by the code vision host.
             LuaUnitFixtureBlockInlays.refresh(project)
@@ -87,6 +89,34 @@ object LuaUnitHighlights {
             rebuildStructureView(project)
             log.info("highlights refreshed ($reason) in ${System.currentTimeMillis() - started} ms")
         }
+    }
+
+    /**
+     * Repaints the marks that read the run index only — the gutter arrows and
+     * the inlay hints — without touching the project view and the structure
+     * views: a jump chosen in the tests tree changes no result.
+     */
+    fun refreshMarks(project: Project, reason: String) {
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed) {
+                return@invokeLater
+            }
+            restartMarks(project, reason)
+        }
+    }
+
+    /**
+     * Drops the stamps the inlay hints were built for and restarts the daemon
+     * pass that paints the line markers. Runs on the EDT.
+     *
+     * <p>One restart: since 2024.1 the hints pass is restarted by the daemon
+     * itself, and asking for both restarted it twice — the gutter was repainted
+     * between the two passes, and the second arrow of a line appeared a moment
+     * after the first one.
+     */
+    private fun restartMarks(project: Project, reason: String) {
+        com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project)
+            .restart("LuaUnit: $reason")
     }
 
     /**

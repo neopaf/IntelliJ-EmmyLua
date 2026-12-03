@@ -106,6 +106,13 @@ class LuaUnitRunIndex(private val project: Project) :
          */
         var errorText: String = ""
         /**
+         * What the console reported as the error itself: the tail of the
+         * reason's last `file:line:` (`here` in
+         * `diam_common.lua:2982: hda_common.lua:34: here`). A rethrown error
+         * keeps its own message in the reason, not in the top message.
+         */
+        var failureText: String = ""
+        /**
          * The text of the declaration line as the run saw it, trimmed. It ties
          * the record to the very line the case was declared on: the lines above
          * may shift, and the record is moved with them; a line the user rewrote
@@ -128,9 +135,41 @@ class LuaUnitRunIndex(private val project: Project) :
         var actual: String? = null
         /** The file the expected value of a table comparison was read from. */
         var fixturePath: String? = null
+        /**
+         * The frames of the failure's traceback, deepest first. The gutter
+         * walks them upwards, and only for the case the user last opened from
+         * the test tree — so the stack is a run's own data and lives in memory
+         * for the session that produced it, not in the workspace file.
+         */
+        @Transient
+        var stack: MutableList<StackFrame> = ArrayList()
 
         fun key(): String = testFile + "\u0000" + caseName
     }
+
+    /**
+     * One frame of a failure traceback: the file and the line, the text of the
+     * line as the run saw it (a line number goes stale on the first edit above
+     * it) and the function the trace named.
+     */
+    class StackFrame {
+        var file: String = ""
+        var line: Int = 0
+        var text: String = ""
+        var functionName: String = ""
+    }
+
+    /**
+     * A step of a stack in one file: [frame] stands on the line the mark is
+     * drawn on, [target] is the frame the click opens — the caller above it
+     * ([up]) or the callee below it ([up] = false).
+     */
+    class CallLink(
+        val frame: StackFrame,
+        val target: StackFrame,
+        val caseKey: String,
+        val up: Boolean
+    )
 
     class State {
         var cases: MutableList<CaseResult> = ArrayList()
@@ -157,6 +196,38 @@ class LuaUnitRunIndex(private val project: Project) :
      */
     @Volatile
     private var lineCache: Map<String, Map<Int, List<CaseResult>>> = emptyMap()
+
+    /**
+     * The call-stack links filed under the file of their frame. The gutter
+     * asks for the links of a file while the daemon paints every leaf of it,
+     * so the grouping is done once per file, the way [lineCache] is.
+     */
+    @Volatile
+    private var stackCache: Map<String, List<CallLink>> = emptyMap()
+
+    /**
+     * The case the user last opened from the test tree: only its stack is
+     * marked in the gutter. Null means no case has been chosen since the run
+     * started, and every stack is shown.
+     */
+    @Volatile
+    private var activeKey: String? = null
+
+    /** The key of the case whose stack the gutter shows, or null for all. */
+    fun activeCaseKey(): String? = activeKey
+
+    /** Makes [file] and [caseName] the case whose stack the gutter shows. */
+    fun setActiveCase(file: String, caseName: String): Boolean {
+        val key = canonical(file) + "\u0000" + caseName
+        val changed = activeKey != key
+        activeKey = key
+        return changed
+    }
+
+    /** Forgets the chosen case: the next run shows no stack until a click. */
+    fun clearActiveCase() {
+        activeKey = null
+    }
 
     override fun getState(): State = state
 
@@ -188,6 +259,7 @@ class LuaUnitRunIndex(private val project: Project) :
         }
         directoryCache = null
         lineCache = emptyMap()
+        stackCache = emptyMap()
         // The records were stored by another session, maybe in another
         // checkout: the files of a branch that is not checked out any more are
         // not in this one, and their fixtures would colour the tree.
@@ -233,6 +305,7 @@ class LuaUnitRunIndex(private val project: Project) :
         state.lastRun = System.currentTimeMillis()
         directoryCache = null
         lineCache = emptyMap()
+        stackCache = emptyMap()
         // A run of one file says nothing about the files of another checkout:
         // their records would keep colouring fixtures the tree still shows.
         pruneMissing()
@@ -266,6 +339,7 @@ class LuaUnitRunIndex(private val project: Project) :
         state.cases = ArrayList(kept)
         directoryCache = null
         lineCache = emptyMap()
+        stackCache = emptyMap()
         return true
     }
 
@@ -341,6 +415,7 @@ class LuaUnitRunIndex(private val project: Project) :
         if (changed) {
             directoryCache = null
             lineCache = emptyMap()
+            stackCache = emptyMap()
         }
     }
 
@@ -477,6 +552,33 @@ class LuaUnitRunIndex(private val project: Project) :
             .groupBy { it.declarationLine }
         lineCache = lineCache + (path to grouped)
         return grouped
+    }
+
+    /**
+     * The steps of the stacks of the last runs, filed under the file of the
+     * frame they are drawn on: an upward step leads to the caller, a downward
+     * one to the callee.
+     */
+    fun stackLinksIn(file: String): List<CallLink> {
+        val path = canonical(file)
+        stackCache[path]?.let { return it }
+        val links = ArrayList<CallLink>()
+        for (case in state.cases) {
+            val stack = case.stack
+            val key = case.key()
+            for (index in 0 until stack.size - 1) {
+                val callee = stack[index]
+                val caller = stack[index + 1]
+                if (canonical(callee.file) == path) {
+                    links.add(CallLink(callee, caller, key, true))
+                }
+                if (canonical(caller.file) == path) {
+                    links.add(CallLink(caller, callee, key, false))
+                }
+            }
+        }
+        stackCache = stackCache + (path to links)
+        return links
     }
 
     /**

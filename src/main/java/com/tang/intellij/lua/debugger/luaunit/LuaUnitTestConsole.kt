@@ -1264,6 +1264,7 @@ class LuaUnitTestConsole(
         result.message = ""
         result.expected = null
         result.actual = null
+        result.stack = ArrayList()
         if (failure != null) {
             // The values are not stored in the workspace file (see the
             // @Transient fields of CaseResult): they live in memory for this
@@ -1272,7 +1273,9 @@ class LuaUnitTestConsole(
             result.message = failure.message
             result.expected = failure.expected
             result.actual = failure.actual
-            failureSite(failure, result.declarationFile)?.let { (file, line) ->
+            result.failureText = LuaUnitTrace.reasonText(failure.message, failure.trace ?: "").orEmpty()
+            result.stack = failureStack(failure)
+            failureSite(failure)?.let { (file, line) ->
                 result.errorFile = file
                 result.errorLine = line
                 result.errorText = lineTextOf(file, line)
@@ -1367,11 +1370,13 @@ class LuaUnitTestConsole(
         result.message = failure.message
         result.expected = failure.expected
         result.actual = failure.actual
+        result.failureText = LuaUnitTrace.reasonText(failure.message, failure.trace ?: "").orEmpty()
+        result.stack = failureStack(failure)
         // The traceback names the line of the file that threw (a plain script
         // runs on load, so there is no case to carry the place). The first
         // line is the fallback: a failure without a trace names no better
         // place than the start of the file.
-        val site = failureSite(failure, result.declarationFile)
+        val site = failureSite(failure)
             ?: (result.declarationFile to 1)
         result.errorFile = site.first
         result.errorLine = site.second
@@ -1427,15 +1432,7 @@ class LuaUnitTestConsole(
         val file = com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath(path) ?: return ""
         val document = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
             .getDocument(file) ?: return ""
-        if (line < 1 || line > document.lineCount) {
-            return ""
-        }
-        return document.getText(
-            com.intellij.openapi.util.TextRange(
-                document.getLineStartOffset(line - 1),
-                document.getLineEndOffset(line - 1)
-            )
-        ).trim()
+        return LuaUnitCaseLines.lineText(document, line)
     }
 
     /**
@@ -1457,24 +1454,84 @@ class LuaUnitTestConsole(
     }
 
     /**
-     * The `file:line` of a failure trace that resolves to a real file. A test
-     * often calls a helper of its own (`assertMetrics`); the failure happened
-     * in that helper, but the line the user wants to see is the call of the
-     * test, so a frame of such a helper is skipped when a user frame follows.
+     * The root cause of a failure: the deepest position the trace names.
+     *
+     * <p>A plain failure is raised in its first frame — even when that frame is
+     * a helper of the test (`assertMetrics`, `assert_called`): the line the
+     * user wants is exactly the line that threw. A wrapped one is different:
+     * the reason carries its own positions, outermost first
+     * (`diam_common.lua:2982: hda_common.lua:34: here` — the catch site, then
+     * the line that raised first), so the last of them is the root cause.
      */
-    private fun failureSite(failure: LuaUnitProtocol.Failure, declarationFile: String): Pair<String, Int>? {
-        val trace = failure.trace ?: return null
-        val frames = ArrayList<Pair<Pair<String, Int>, String>>()
-        for (line in trace.lineSequence()) {
-            val match = FRAME.find(line) ?: continue
-            val file = resolveFixture(match.groupValues[1]) ?: continue
-            val at = match.groupValues[2].toIntOrNull() ?: continue
-            frames.add((file to at) to line)
+    private fun failureSite(failure: LuaUnitProtocol.Failure): Pair<String, Int>? {
+        val trace = failure.trace ?: ""
+        LuaUnitTrace.rootCause(failure.message, trace)?.let { site ->
+            resolveFixture(site.reference)?.let { return it to site.line }
         }
-        if (frames.isEmpty()) {
-            return null
+        // The root cause is outside the project (a C library, a file of another
+        // checkout): the nearest user frame the editor can open is the place.
+        for (entry in LuaUnitTrace.parse(trace)) {
+            if (entry !is LuaUnitTrace.Entry.Frame) {
+                continue
+            }
+            val file = resolveFixture(entry.site.reference) ?: continue
+            return file to entry.site.line
         }
-        return (frames.firstOrNull { !HELPER_FRAME.containsMatchIn(it.second) } ?: frames.first()).first
+        return null
+    }
+
+    /**
+     * The frames of the failure's traceback, the root cause first: the gutter
+     * walks them upwards.
+     *
+     * <p>The error's own text is the deepest part of the stack: it nests its
+     * reasons outermost first, so it is reversed — the line that raised first
+     * comes first, the line that caught and re-raised it above, and the frames
+     * of the traceback follow, in the order the traceback lists them. Nothing
+     * is filtered out: the stack is exactly what the run reported.
+     */
+    private fun failureStack(failure: LuaUnitProtocol.Failure): MutableList<LuaUnitRunIndex.StackFrame> {
+        val trace = failure.trace ?: return ArrayList()
+        val entries = LuaUnitTrace.parse(trace)
+        val stack = ArrayList<LuaUnitRunIndex.StackFrame>()
+        val reasonSites = LuaUnitTrace.reasonSites(failure.message, trace)
+        if (reasonSites.isNotEmpty()) {
+            for (site in reasonSites.asReversed()) {
+                addStackFrame(stack, site, null)
+            }
+        }
+        for (entry in entries) {
+            if (entry is LuaUnitTrace.Entry.Frame) {
+                addStackFrame(stack, entry.site, entry.functionName)
+            }
+        }
+        return stack
+    }
+
+    /**
+     * Puts one frame of the stack when its file resolves. A frame the same as
+     * the one above it (the error text repeated a position of the traceback)
+     * is skipped.
+     */
+    private fun addStackFrame(
+        stack: MutableList<LuaUnitRunIndex.StackFrame>,
+        site: LuaUnitTrace.Site,
+        functionName: String?
+    ) {
+        if (stack.size >= MAX_STACK_FRAMES) {
+            return
+        }
+        val file = resolveFixture(site.reference) ?: return
+        val previous = stack.lastOrNull()
+        if (previous != null && previous.file == file && previous.line == site.line) {
+            return
+        }
+        stack.add(LuaUnitRunIndex.StackFrame().also {
+            it.file = file
+            it.line = site.line
+            it.text = lineTextOf(file, site.line).take(MAX_FRAME_TEXT)
+            it.functionName = functionName ?: ""
+        })
     }
 
     /** Hands the run's cases to the index and repaints everything that reads it. */
@@ -1700,15 +1757,11 @@ class LuaUnitTestConsole(
         "$count $word" + (if (count == 1) "" else "s")
 
     companion object {
-        /** A `file:line` frame of a trace, in the shapes the console links. */
-        private val FRAME = Regex("""([^\s(]+\.(?:lua|json|txt|xml|yaml|yml)(?:\.txt)?):(\d+)""")
+        /** How many frames of a failure a run keeps for the call-stack marks. */
+        private const val MAX_STACK_FRAMES = 50
 
-        /**
-         * A frame of a helper the test called (`in function 'assertMetrics'`):
-         * the error is inside it, but the assertion is where the test called
-         * it, so the frame itself is not the place to mark.
-         */
-        private val HELPER_FRAME = Regex("""in function '([^']*assert[^']*)'""")
+        /** How much of a frame's line text is kept to follow it through edits. */
+        private const val MAX_FRAME_TEXT = 200
 
         /** Green "PASSED" text of a successful case. */
         private val PASSED_CONTENT_TYPE = ConsoleViewContentType(
