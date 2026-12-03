@@ -201,7 +201,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 // user pick the one behind `(+n errors)`.
                 val diff = site.failure.expected != null && site.failure.actual != null
                 val clickable = diff || site.others.isNotEmpty()
-                val parts = LuaUnitFailureText.parts(site.failure)
+                val values = LuaUnitFailureText.values(site.failure)
                 // Every failure of the line, this one included: the count is
                 // in the suffix at the end of the hint, for a comparison and an
                 // error() alike.
@@ -217,7 +217,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 // How much room the hint itself takes: the line is "long"
                 // only when the code and the hint together do not fit the
                 // visible area, not merely because the line is wide.
-                val hintWidth = hintWidthOf(editor, site, parts, count)
+                val hintWidth = hintWidthOf(editor, site, values, count)
                 val top = site.line != site.failure.declarationLine &&
                     isLongLine(editor, document, site.line, hintWidth)
                 val indentWidth = if (top) {
@@ -249,15 +249,14 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     if (top) 0 else LuaUnitInlayText.baseline(editor),
                     indentWidth,
                     if (top) "-- " else " -- ",
-                    if (parts == null) site.text else "",
-                    // Only a comparison underlines its whole text: an error()
-                    // stays plain red, and only the count is a link.
+                    if (values == null) site.text else "",
+                    // Only a comparison underlines the difference it shows: an
+                    // error() stays plain red, and only the count is a link.
                     diff,
                     // An error() leads to the test: its text is underlined
                     // like any other link.
-                    parts == null,
-                    parts?.first,
-                    parts?.second,
+                    values == null,
+                    values,
                     count,
                     // The suffix leads to the tests only when the hint is not
                     // already on the declaration: there, the hint is where the
@@ -272,7 +271,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                                 translated.x >= presentation.suffixStart
                             ) {
                                 openTests(site)
-                            } else if (parts == null) {
+                            } else if (values == null) {
                                 // An error() has no diff: its text is the way
                                 // to the test, never a list of diffs.
                                 openTests(site)
@@ -297,13 +296,14 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
 
         /**
          * How much width the hint of [site] takes, roughly: the `--`, the
-         * icon, the text (the values of a comparison in the editor's own font)
-         * and the ` (N tests)` suffix.
+         * icon, the text (the shared and own parts of a comparison's values in
+         * the editor's own font, the actual one bold) and the ` (N tests)`
+         * suffix.
          */
         private fun hintWidthOf(
             editor: Editor,
             site: Site,
-            parts: Pair<String, String>?,
+            values: LuaUnitFailureText.Values?,
             count: Int
         ): Int {
             val plain = java.awt.Canvas().getFontMetrics(
@@ -313,10 +313,16 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
                     .deriveFont(java.awt.Font.BOLD)
             )
-            val body = if (parts == null) {
+            val body = if (values == null) {
                 plain.stringWidth(site.text)
             } else {
-                plain.stringWidth(parts.first) + bold.stringWidth(parts.second)
+                // The pieces of a value sit flush: the ink of one run is
+                // narrower than the sum of its metrics, but the hint is only
+                // measured to decide where it goes, and the plain widths are
+                // the safe side.
+                plain.stringWidth(values.common) +
+                    plain.stringWidth(values.expected) +
+                    bold.stringWidth(values.actual)
             }
             val suffix = if (count > 1) plain.stringWidth(" ($count tests)") else 0
             // The icon of the status and the gaps around it.
@@ -535,9 +541,14 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
     /**
      * One failure hint: the `-- ` of a Lua remark in the comment colour, the
      * icon of the test tree and the text. A failed comparison draws its two
-     * values around the icon (`expected [icon] actual`, the actual in bold),
-     * an `error()` its message; a line of several failures ends with
-     * `(N tests)`. A comparison is a link to its diff, an `error()` to its test.
+     * values around the icon (`expected [icon] actual`), an `error()` its
+     * message; a line of several failures ends with `(N tests)`. A comparison
+     * is a link to its diff, an `error()` to its test.
+     *
+     * <p>The two values of a comparison usually share a key (`"id": 1` against
+     * `"id": 2`): what they say the same is drawn dimmed, in the comment
+     * colour, and only the difference keeps the look of the value — the
+     * expected in the link colour, the actual bold and red.
      */
     private class FailurePresentation(
         private val icon: javax.swing.Icon,
@@ -555,14 +566,40 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         private val label: String,
         private val link: Boolean,
         private val labelLink: Boolean = false,
-        private val before: String? = null,
-        private val accent: String? = null,
+        private val values: LuaUnitFailureText.Values? = null,
         private val count: Int = 1,
         val suffixClickable: Boolean = false
     ) : com.intellij.codeInsight.hints.presentation.BasePresentation() {
 
+        /** What one piece of a value is: the shared part, or one side's own. */
+        private enum class Role { COMMON, EXPECTED, ACTUAL }
+
+        /** One drawn piece of the hint, with its role. */
+        private class Segment(val text: String, val role: Role)
+
+        /**
+         * The hint laid out as one run of segments: the shared key in the
+         * comment colour, then the difference of each side — the expected in
+         * the link colour, the actual bold and red — with the icon between
+         * them.
+         */
+        private val segments: List<Segment> = if (values == null) {
+            emptyList()
+        } else {
+            listOf(
+                Segment(values.common, Role.COMMON),
+                Segment(values.expected, Role.EXPECTED),
+                Segment(values.actual, Role.ACTUAL)
+            ).filter { it.text.isNotEmpty() }
+        }
+
+        /** How many segments sit left of the icon. */
+        private val leftCount: Int = if (values == null) 0 else
+            listOf(values.common, values.expected).count { it.isNotEmpty() }
+
         private val boldFont: java.awt.Font = font.deriveFont(java.awt.Font.BOLD)
         private val metrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(font)
+        private val boldMetrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(boldFont)
 
         /** Some icons ask for the component they paint into. */
         private val component = JPanel()
@@ -578,6 +615,15 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
 
         private val textColor: java.awt.Color
             get() = if (link) LuaUnitErrorColors.link else LuaUnitErrorColors.text
+
+        private fun colorOf(role: Role): java.awt.Color = when (role) {
+            Role.COMMON -> prefixColor
+            Role.EXPECTED -> textColor
+            Role.ACTUAL -> LuaUnitErrorColors.text
+        }
+
+        private fun fontOf(role: Role): java.awt.Font =
+            if (role == Role.ACTUAL) boldFont else font
 
         private val prefixWidth: Int get() = metrics.stringWidth(prefix)
         private val iconWidth: Int get() = icon.iconWidth
@@ -596,11 +642,20 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             }
         }
 
-        private val beforeInkWidth: Int
-            get() = inkOf(before ?: "", font).let { it.x + it.width }
+        /**
+         * The width of one segment, by the advance of its font: the pieces sit
+         * flush, so a blank at the end of one — the blank after the `:` of a
+         * key — must take its room, and the ink of a run drops it.
+         */
+        private fun segmentWidth(segment: Segment): Int =
+            metricsOf(fontOf(segment.role)).stringWidth(segment.text)
 
-        private val accentInkWidth: Int
-            get() = inkOf(accent ?: "", boldFont).width
+        /** The metrics of one of the two fonts the segments are drawn in. */
+        private fun metricsOf(textFont: java.awt.Font): java.awt.FontMetrics =
+            if (textFont.isBold) boldMetrics else metrics
+
+        private val valuesWidth: Int
+            get() = segments.sumOf { segmentWidth(it) }
 
         private val suffix: String
             get() = if (count > 1) " ($count tests)" else ""
@@ -610,8 +665,8 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         val suffixStart: Int get() = width - suffixWidth
 
         override val width: Int
-            get() = indent + if (accent != null) {
-                prefixWidth + beforeInkWidth + 2 + iconWidth + 2 + accentInkWidth + suffixWidth
+            get() = indent + if (segments.isNotEmpty()) {
+                prefixWidth + valuesWidth + 2 + iconWidth + 2 + suffixWidth
             } else {
                 prefixWidth + iconWidth + 2 + labelWidth + suffixWidth
             }
@@ -630,32 +685,19 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             g.color = prefixColor
             g.font = font
             g.drawString(prefix, indent, baseline)
-            val x = indent + prefixWidth
-            if (accent != null) {
-                g.color = textColor
-                g.font = font
-                val beforeInk = inkOf(before ?: "", font)
-                val accentInk = inkOf(accent, boldFont)
-                g.drawString(before ?: "", x, baseline)
-                if (link) {
-                    underline(g, beforeInk, x, baseline)
+            if (segments.isNotEmpty()) {
+                var x = indent + prefixWidth
+                for ((index, segment) in segments.withIndex()) {
+                    if (index == leftCount) {
+                        drawIcon(g, x)
+                        x += iconWidth + 2
+                    }
+                    drawSegment(g, segment, x, baseline)
+                    x += segmentWidth(segment)
                 }
-                val iconX = x + beforeInk.x + beforeInk.width + 2
-                val accentX = iconX + iconWidth + 2 - accentInk.x
-                g.font = boldFont
-                g.color = LuaUnitErrorColors.text
-                g.drawString(accent, accentX, baseline)
-                if (link) {
-                    underline(g, accentInk, accentX, baseline)
-                }
-                drawSuffix(g, accentX + accentInk.x + accentInk.width, baseline, textColor, true)
+                drawSuffix(g, x, baseline, textColor, true)
                 g.color = oldColor
                 g.font = oldFont
-                val oldComposite = g.composite
-                val oldClip = g.clip
-                icon.paintIcon(component, g, iconX, (boxHeight - iconHeight) / 2)
-                g.composite = oldComposite
-                g.clip = oldClip
             } else {
                 val textX = indent + prefixWidth + iconWidth + 2
                 val labelInk = inkOf(label, font)
@@ -670,22 +712,32 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 }
                 g.color = oldColor
                 g.font = oldFont
-                val oldComposite = g.composite
-                val oldClip = g.clip
-                icon.paintIcon(component, g, indent + prefixWidth, (boxHeight - iconHeight) / 2)
-                g.composite = oldComposite
-                g.clip = oldClip
+                drawIcon(g, indent + prefixWidth)
             }
         }
 
-        private fun underline(
-            g: java.awt.Graphics2D,
-            ink: java.awt.Rectangle,
-            x: Int,
-            baseline: Int
-        ) {
-            if (ink.width > 1) {
-                g.drawLine(x + ink.x, baseline + 1, x + ink.x + ink.width - 1, baseline + 1)
+        /** The icon of the test tree, in the place its values leave for it. */
+        private fun drawIcon(g: java.awt.Graphics2D, x: Int) {
+            val oldComposite = g.composite
+            val oldClip = g.clip
+            icon.paintIcon(component, g, x, (boxHeight - iconHeight) / 2)
+            g.composite = oldComposite
+            g.clip = oldClip
+        }
+
+        /**
+         * One piece of a value: the shared part dimmed and plain, the actual
+         * of a comparison bold, and only the own part of each side underlined
+         * — the shared part is not what the link is about.
+         */
+        private fun drawSegment(g: java.awt.Graphics2D, segment: Segment, x: Int, baseline: Int) {
+            val textFont = fontOf(segment.role)
+            val width = segmentWidth(segment)
+            g.font = textFont
+            g.color = colorOf(segment.role)
+            g.drawString(segment.text, x, baseline)
+            if (link && segment.role != Role.COMMON && width > 1) {
+                g.drawLine(x, baseline + 1, x + width - 1, baseline + 1)
             }
         }
 
@@ -709,7 +761,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         }
 
         override fun toString(): String =
-            prefix + if (accent != null) "${before ?: ""} $accent" else label + suffix
+            prefix + if (segments.isNotEmpty()) values!!.joined else label + suffix
     }
 
     companion object {
@@ -1067,20 +1119,37 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
     }
 
 
+    /**
+     * One line of the "select test to show diff" list: the compared values
+     * around the icon of the test tree, split the way the editor hint splits
+     * them — what both values share is dimmed, the difference keeps the look
+     * of the value (the expected in the link colour, the actual bold and red).
+     */
     private class FailureCellRenderer(private val project: Project) :
         javax.swing.JPanel(),
         javax.swing.ListCellRenderer<LuaUnitRunIndex.CaseResult> {
 
         private val font = com.intellij.util.ui.JBFont.label()
         private val boldFont = font.deriveFont(java.awt.Font.BOLD)
-        private val before = javax.swing.JLabel()
         private val icon = javax.swing.JLabel()
         private val accent = javax.swing.JLabel()
+        /** The values of a comparison, between the icon and the case. */
+        private val values = javax.swing.JPanel()
+        /** An `error()`: its message after the icon. */
+        private val before = javax.swing.JLabel()
         /** The case, the way the data block's "show tests" list shows it. */
         private val name = javax.swing.JLabel()
         private val folder = javax.swing.JLabel()
         /** True when the icon sits between the two values, false for an error. */
         private var pairLayout: Boolean? = null
+
+        /** The dimmed colour of a shared part: the scheme's comment colour. */
+        private val commentColor: java.awt.Color
+            get() = com.intellij.openapi.editor.colors.EditorColorsManager.getInstance()
+                .globalScheme
+                .getAttributes(com.intellij.openapi.editor.DefaultLanguageHighlighterColors.LINE_COMMENT)
+                ?.foregroundColor
+                ?: com.intellij.ui.JBColor.GRAY
 
         init {
             layout = javax.swing.BoxLayout(this, javax.swing.BoxLayout.X_AXIS)
@@ -1088,6 +1157,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             isOpaque = true
             before.font = font
             accent.font = boldFont
+            values.layout = javax.swing.BoxLayout(values, javax.swing.BoxLayout.X_AXIS)
             name.font = font
             folder.foreground = com.intellij.ui.JBColor.GRAY
             folder.font = font
@@ -1105,7 +1175,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             pairLayout = pair
             removeAll()
             if (pair) {
-                add(before)
+                add(values)
                 add(icon)
             } else {
                 add(icon)
@@ -1119,6 +1189,31 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             revalidate()
         }
 
+        /** One piece of a value, in its own colour and font. */
+        private fun segment(text: String, bold: Boolean, color: java.awt.Color?): javax.swing.JLabel =
+            javax.swing.JLabel(text).apply {
+                font = if (bold) this@FailureCellRenderer.boldFont else this@FailureCellRenderer.font
+                foreground = color
+            }
+
+        /**
+         * The values of a comparison, split exactly as the editor hint splits
+         * them: the shared key dimmed, the value of the expected in the link
+         * colour and of the actual bold and red.
+         */
+        private fun fillValues(pair: LuaUnitFailureText.Values) {
+            values.removeAll()
+            if (pair.common.isNotEmpty()) {
+                values.add(segment(pair.common, false, commentColor))
+            }
+            if (pair.expected.isNotEmpty()) {
+                values.add(segment(pair.expected, false, LuaUnitErrorColors.link))
+            }
+            if (pair.actual.isNotEmpty()) {
+                values.add(segment(pair.actual, true, LuaUnitErrorColors.text))
+            }
+        }
+
         override fun getListCellRendererComponent(
             list: javax.swing.JList<out LuaUnitRunIndex.CaseResult>?,
             value: LuaUnitRunIndex.CaseResult?,
@@ -1127,13 +1222,12 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             cellHasFocus: Boolean
         ): java.awt.Component {
             val failure = value ?: return this
-            val parts = LuaUnitFailureText.parts(failure)
-            layoutFor(parts != null)
-            if (parts != null) {
-                before.text = parts.first
-                before.foreground = null
-                accent.text = parts.second
-                accent.foreground = LuaUnitErrorColors.text
+            val pair = LuaUnitFailureText.values(failure)
+            layoutFor(pair != null)
+            if (pair != null) {
+                fillValues(pair)
+                before.text = ""
+                accent.text = ""
                 icon.icon = LuaUnitFailureInlayHints.failureIcon(failure)
                 icon.border = com.intellij.util.ui.JBUI.Borders.empty(0, 3)
             } else {
