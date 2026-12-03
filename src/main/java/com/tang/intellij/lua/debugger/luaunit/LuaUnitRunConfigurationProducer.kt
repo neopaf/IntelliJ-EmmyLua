@@ -85,6 +85,11 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
      */
     fun configureFor(element: PsiElement, configuration: LuaUnitRunConfiguration): Boolean {
         val file = element.containingFile ?: return false
+        // The whole file is no case: a location of that kind must not settle
+        // for a data module as a plain Lua script (see [isFileStart]).
+        if (element is PsiFile) {
+            return false
+        }
         if (!file.virtualFile?.extension.equals("lua", ignoreCase = true)) {
             return false
         }
@@ -187,8 +192,16 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
     /**
      * True when [element] sits on the very first leaf of [file] — the line the
      * file-scope marker and Alt+Enter entry belong to.
+     *
+     * <p>The element itself is never the file: a location that holds the whole
+     * [PsiFile] (a case node whose line has no element, a fixture frame) is not
+     * "the first line of the file", and treating it as one would build a run
+     * of the data module the case lives in as a plain Lua script.
      */
     private fun isFileStart(file: PsiFile, element: PsiElement): Boolean {
+        if (element is PsiFile || element.containingFile != file) {
+            return false
+        }
         val first = com.intellij.psi.util.PsiTreeUtil.getDeepestFirst(file)
         return first.textRange.startOffset == element.textRange.startOffset &&
                 first.containingFile == element.containingFile
