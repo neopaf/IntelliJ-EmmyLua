@@ -56,7 +56,13 @@ object LuaUnitTestCaseLookup {
         /** A case that is commented out and never runs. */
         val ignored: Boolean,
         /** Built by a generator loop from a data row. */
-        val generated: Boolean
+        val generated: Boolean,
+        /** The row's `id = ...` line of a generated case (0 when it has none):
+         *  the gutter marker and the click target sit there. */
+        val idLine: Int,
+        /** The file whose code declares the case: the suite file, even when
+         *  the row the case is built from sits in a data module ([file]). */
+        val suiteFile: Path
     )
 
     /**
@@ -130,7 +136,9 @@ object LuaUnitTestCaseLookup {
             file = file,
             line = line,
             ignored = case.ignored,
-            generated = case.idLine > 0
+            generated = case.idLine > 0,
+            idLine = case.idLine,
+            suiteFile = case.suiteFile
         )
     }
 
