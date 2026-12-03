@@ -19,9 +19,8 @@ package com.tang.intellij.lua.editor.structure
 import com.intellij.icons.AllIcons
 import com.intellij.navigation.ItemPresentation
 import com.intellij.navigation.NavigationItem
-import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.vfs.LocalFileSystem
+import com.tang.intellij.lua.debugger.luaunit.LuaUnitNavigation
 import java.nio.file.Path
 import javax.swing.Icon
 
@@ -56,8 +55,7 @@ class LuaTestCaseElement(
         override fun getPresentation(): ItemPresentation? = null
 
         override fun navigate(requestFocus: Boolean) {
-            val virtualFile = LocalFileSystem.getInstance().findFileByNioFile(file) ?: return
-            OpenFileDescriptor(project, virtualFile, (line - 1).coerceAtLeast(0), 0).navigate(requestFocus)
+            LuaUnitNavigation.open(project, file, line, requestFocus)
         }
 
         override fun canNavigate(): Boolean = true

@@ -78,7 +78,11 @@ object LuaUnitTextDiscovery {
         val idLine: Int = 0,
         /** The table the case is declared on (`TestSuite`, `M.Suite`): empty
          *  for a plain global test and for a global generator. */
-        val owner: String = ""
+        val owner: String = "",
+        /** The file whose code declares the [name]: the file itself for a
+         *  declared case, the file the generator loop sits in for a generated
+         *  one. The [source] may point at another file — the data module. */
+        val suiteFile: Path
     )
 
     /**
@@ -156,7 +160,8 @@ object LuaUnitTextDiscovery {
                     "${file.toAbsolutePath().normalize()}:$line",
                     false,
                     commentsAbove(lines, line).joinToString("; "),
-                    owner = name.substringBeforeLast('.', "")
+                    owner = name.substringBeforeLast('.', ""),
+                    suiteFile = file
                 )
             )
         }
@@ -179,7 +184,8 @@ object LuaUnitTextDiscovery {
                         "${file.toAbsolutePath().normalize()}:$line",
                         true,
                         description,
-                        owner = name.substringBeforeLast('.', "")
+                        owner = name.substringBeforeLast('.', ""),
+                        suiteFile = file
                     )
                 )
             }
@@ -228,7 +234,8 @@ object LuaUnitTextDiscovery {
                 row.ignored,
                 row.description,
                 row.idLine,
-                if (suite == "_G") "" else suite
+                if (suite == "_G") "" else suite,
+                suiteFile = file
             )
         }
         result.addAll(generated.values)
