@@ -188,35 +188,14 @@
             <category>Lua</category>
             <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitGoDownStackIntention</className>
         </intentionAction>
-        <intentionAction>
-            <language>Lua</language>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowTestIntention</className>
-        </intentionAction>
-        <intentionAction>
-            <language>Lua</language>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowCaseTestsIntention</className>
-        </intentionAction>
-        <intentionAction>
-            <language>Lua</language>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFixtureIntention</className>
-        </intentionAction>
-        <intentionAction>
-            <language>Lua</language>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFixturesIntention</className>
-        </intentionAction>
+        <!-- The line's tests and fixtures through the platform's own list: the
+             plugin's "Show Test(s)" and "Show Fixture(s)" entries are gone. The
+             intention is registered for every language: a fixture file has no
+             Lua in it. -->
         <intentionAction>
             <language/>
             <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFileTestIntention</className>
-        </intentionAction>
-        <intentionAction>
-            <language/>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowFileTestsIntention</className>
+            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowRelatedSymbolIntention</className>
         </intentionAction>
         <intentionAction>
             <language>Lua</language>
@@ -382,6 +361,11 @@
                 groupName="Lua > Emmy doc"
                 language="Lua"
                 implementationClass="com.tang.intellij.lua.codeInsight.inspection.doc.UnresolvedClassInspection"/>
+
+        <!-- The tests and fixtures of a line in the platform's "Related
+             Symbol" list: the plugin's own "Show Test(s)" and "Show Fixture(s)"
+             entries are gone, the platform's list says the same. -->
+        <gotoRelatedProvider implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitGotoRelatedProvider"/>
     </extensions>
 
     <applicationListeners>
@@ -400,14 +384,13 @@
              are bound to a separate, never-registered instance of this action
              (see LuaUnitTestConsole), so the tree copies the test name rather
              than the global $Copy's PSI reference. -->
-        <!-- The failures of the line under the caret as tests: the same list
-             the hint's arrow opens, so a line with several of them (a data row
-             feeding two generators, a loop) is reachable from the keyboard. -->
-        <!-- The two actions of a failure hint, for the keyboard: the caret on
-             the line of the hint, the same diff/`tests` list a click opens. The
-             shortcuts are the IDE's own (Show Diff, Go to Declaration); away
-             from a marked line the actions are disabled, so the keys keep their
-             usual meaning. -->
+        <!-- The failures of the line under the cursor as tests: the platform's
+             "Related Symbol" list (LuaUnitGotoRelatedProvider) answers for the
+             tests and fixtures of a line, so no plugin entry duplicates it. -->
+        <!-- The diff of a failed comparison in the root of the editor's
+             context menu: a line the hint marks offers it right where the
+             reader looks, and the key is the IDE's own Show Diff. Away from
+             such a line the item is hidden, so the menu stays what it was. -->
         <action id="LuaUnit.ShowDiff"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffAction"
                 text="Show Diff"
@@ -415,44 +398,35 @@
             <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta D"/>
             <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta D"/>
             <keyboard-shortcut keymap="$default" first-keystroke="control D"/>
-            <add-to-group group-id="GoToMenu" anchor="after" relative-to-action="LuaUnit.StackDown"/>
-        </action>
-        <action id="LuaUnit.ShowTests"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowTestsAction"
-                text="Show Tests..."
-                description="Show the tests whose failures are marked on this line">
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta B"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta B"/>
-            <keyboard-shortcut keymap="$default" first-keystroke="control B"/>
-            <add-to-group group-id="GoToMenu" anchor="after" relative-to-action="LuaUnit.ShowDiff"/>
-        </action>
-        <action id="LuaUnit.GoToTest"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitGoToTestAction"
-                text="Go to Test..."
-                description="Show the tests whose failures are marked on this line">
-            <add-to-group group-id="GoToMenu" anchor="after" relative-to-action="LuaUnit.ShowTests"/>
+            <add-to-group group-id="EditorPopupMenu"
+                          anchor="before" relative-to-action="CompareClipboardWithSelection"/>
         </action>
         <!-- The two steps of a failure's stack: the caller above the frame
              under the caret, the callee below it. Alt+Up/Down is taken by the
-             macOS keymaps (EditorSelectWord, MethodOverloadSwitch) and
-             Ctrl+Up/Down by the editor's scroll and lookup, so the pair is
-             bound to Cmd+Option+Up/Down, which the macOS keymaps leave free;
-             anyone else can assign the actions in Settings | Keymap. -->
+             macOS keymaps (EditorSelectWord, MethodOverloadSwitch),
+             Ctrl+Up/Down by the editor's scroll and lookup, and
+             Cmd+Option+Up/Down by the platform's "Switch frames from anywhere
+             in the IDE", which is live while a debug session exists; the pair
+             is bound to Ctrl+Alt+PageUp/PageDown, free on every platform.
+             Anyone else can assign the actions in Settings | Keymap. -->
         <action id="LuaUnit.StackUp"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitGoUpStackAction"
                 text="Go Up the Call Stack"
                 description="Go to the caller of the frame on this line">
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt UP"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt UP"/>
-            <add-to-group group-id="GoToMenu" anchor="last"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="ctrl alt PAGE_UP"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="ctrl alt PAGE_UP"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt PAGE_UP"/>
+            <add-to-group group-id="EditorPopupMenu.GoTo" anchor="last"/>
         </action>
         <action id="LuaUnit.StackDown"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitGoDownStackAction"
                 text="Go Down the Call Stack"
                 description="Go to the callee of the frame on this line">
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt DOWN"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt DOWN"/>
-            <add-to-group group-id="GoToMenu" anchor="after" relative-to-action="LuaUnit.StackUp"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="ctrl alt PAGE_DOWN"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="ctrl alt PAGE_DOWN"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt PAGE_DOWN"/>
+            <add-to-group group-id="EditorPopupMenu.GoTo"
+                          anchor="after" relative-to-action="LuaUnit.StackUp"/>
         </action>
         <action id="LuaUnit.CopyTestName"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitCopyTestNameAction"

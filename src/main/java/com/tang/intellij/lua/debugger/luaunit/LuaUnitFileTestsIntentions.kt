@@ -16,23 +16,16 @@
 
 package com.tang.intellij.lua.debugger.luaunit
 
-import com.intellij.codeInsight.intention.HighPriorityAction
-import com.intellij.codeInsight.intention.IntentionAction
-import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
-import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
 
 /**
- * The way back from a file a test used: a JSON fixture, a module the case
- * required, the manifest itself.
+ * The cases a file is a part of: the way back from a fixture (a JSON file, a
+ * module the case required) or from a test file of a non-Lua language.
  *
- * <p>The file may be of any language, so the intention is registered for every
- * language and answers only when the last run knows the file: as a fixture of
- * some case, or as a test file of its own. The list is the same "Select test
- * to go to" popup the hints use.
+ * <p>This is the source of the platform's Related Symbol list for such files —
+ * the plugin's own "Show Test(s)" entries are gone.
  */
-/** The cases a file is a part of, for the way back from a fixture or a file. */
 internal object LuaUnitFileCases {
 
     /**
@@ -54,8 +47,8 @@ internal object LuaUnitFileCases {
             return used
         }
         // A Lua file is a test file or a module of the suite: the ways to its
-        // tests are the case intentions (a declaration line, a failure line).
-        // The whole-file list there would offer "Show Tests..." on every line.
+        // tests are the lines of the file (a declaration, a failure), never
+        // the whole-file list.
         if (file.language.isKindOf(com.tang.intellij.lua.lang.LuaLanguage.INSTANCE)) {
             return emptyList()
         }
@@ -78,54 +71,4 @@ internal object LuaUnitFileCases {
             .getDocument(file) ?: return true
         return LuaUnitCaseLines.declares(document, test.declarationLine, test)
     }
-}
-
-abstract class LuaUnitFileTestsIntention(
-    private val text: String
-) : IntentionAction, HighPriorityAction {
-
-    override fun getText(): String = text
-
-    override fun getFamilyName(): String = text
-
-    override fun startInWriteAction(): Boolean = false
-
-    // The actions open windows and jump between files: a preview of the edit
-    // they would make does not exist, and asking for one leaves the platform's
-    // "Loading..." panel hanging next to the menu.
-    override fun generatePreview(project: Project, editor: Editor, file: PsiFile): IntentionPreviewInfo =
-        IntentionPreviewInfo.EMPTY
-
-    override fun isAvailable(project: Project, editor: Editor, file: PsiFile): Boolean =
-        accepts(project, tests(project, file))
-
-    override fun invoke(project: Project, editor: Editor?, file: PsiFile?) {
-        if (file == null || editor == null) {
-            return
-        }
-        val found = tests(project, file)
-        if (found.isNotEmpty()) {
-            // The same list and popup as the file's own header: one case goes
-            // there at once, several are chosen from.
-            LuaUnitFixtureNotificationProvider.show(project, editor.contentComponent, found)
-        }
-    }
-
-    /** The count is the header's: its entries, not the raw records. */
-    protected abstract fun accepts(project: Project, cases: List<LuaUnitRunIndex.CaseResult>): Boolean
-
-    private fun tests(project: Project, file: PsiFile): List<LuaUnitRunIndex.CaseResult> =
-        LuaUnitFileCases.of(project, file)
-}
-
-/** The one test of the file: its declaration. */
-class LuaUnitShowFileTestIntention : LuaUnitFileTestsIntention("Show Test") {
-    override fun accepts(project: Project, cases: List<LuaUnitRunIndex.CaseResult>): Boolean =
-        LuaUnitFixtureNotificationProvider.count(project, cases) == 1
-}
-
-/** Several tests of the file: the list of them. */
-class LuaUnitShowFileTestsIntention : LuaUnitFileTestsIntention("Show Tests...") {
-    override fun accepts(project: Project, cases: List<LuaUnitRunIndex.CaseResult>): Boolean =
-        LuaUnitFixtureNotificationProvider.count(project, cases) > 1
 }

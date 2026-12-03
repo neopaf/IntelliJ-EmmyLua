@@ -35,29 +35,37 @@ import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiFile
-import java.awt.event.KeyEvent
 
 /**
- * The keys of a failure hint inside the editor: the diff and the tests of the
- * line under the caret.
+ * The key of a failure hint inside the editor: the diff of the line under the
+ * caret, and, through the platform's own "Related Symbol", the way back from a
+ * fixture file to the tests that used it.
  *
- * <p>The hint's actions carry their own keys (`LuaUnit.ShowDiff` —
- * `Command/Ctrl+D`, `LuaUnit.ShowTests` — `Command/Ctrl+B`), the keys the IDE
- * has always given these jobs. A shortcut declared in plugin.xml loses to an
- * action the platform binds to the same key, so the key is taken over at the
- * action's own level as well: the platform's Show Diff and Go to Declaration
- * are wrapped, and on a line a hint marks a key of the hint opens the hint's
- * window — even when the user kept the key on Go to Declaration too (which the
- * platform's keymaps did for years). Any other line is passed to the platform
- * untouched — the IDE keeps comparing with the clipboard, duplicating lines
- * and going to declarations exactly as before. Every key is read from the
- * active keymap, so a user's remapping is honoured everywhere.
+ * <p>The hint's action carries its own key (`LuaUnit.ShowDiff` —
+ * `Command/Ctrl+D`), the key the IDE has always given this job. A shortcut
+ * declared in plugin.xml loses to an action the platform binds to the same key,
+ * so the key is taken over at the action's own level as well: the platform's
+ * Show Diff is wrapped, and on a line a failed comparison is marked the key
+ * opens the hint's diff. Any other line is passed to the platform untouched —
+ * the IDE keeps comparing with the clipboard and duplicating lines exactly as
+ * before. Every key is read from the active keymap, so a user's remapping is
+ * honoured everywhere.
+ *
+ * <p>The tests of a line are no longer a key of the plugin: they are in the
+ * platform's Related Symbol list (see [LuaUnitGotoRelatedProvider]), and the
+ * keys of that list are the platform's own.
  */
 object LuaUnitFailureShortcuts {
 
-    /** The ids of the hint's own actions, as declared in plugin.xml. */
+    /** The id of the hint's own action, as declared in plugin.xml. */
     private const val DIFF_ACTION = "LuaUnit.ShowDiff"
-    private const val TESTS_ACTION = "LuaUnit.ShowTests"
+
+    /** The id of the platform's "Related Symbol" action. */
+    private const val RELATED_ACTION = "GotoRelated"
+
+    /** The ids of the two stack steps, as declared in plugin.xml. */
+    private const val STACK_UP_ACTION = "LuaUnit.StackUp"
+    private const val STACK_DOWN_ACTION = "LuaUnit.StackDown"
 
     @Volatile
     private var installed = false
@@ -89,20 +97,10 @@ object LuaUnitFailureShortcuts {
                     ShowDiffWrapper(showDiff)
                 )
             }
-            // The context menu prints a key next to a custom action only when
-            // that action has one in the active keymap: the platform's keys are
-            // written into the keymap for our hints' wrappers.
+            // A menu prints a key next to a custom action only when that
+            // action has one in the active keymap: the diff's key is written
+            // into the keymap for the intention's wrapper.
             bindIntentionKeys()
-            // Go to Declaration is an ordinary AnAction, not an editor action:
-            // its handler cannot be replaced, the action itself is.
-            val gotoDeclaration = ActionManager.getInstance()
-                .getAction(IdeActions.ACTION_GOTO_DECLARATION)
-            if (gotoDeclaration != null && gotoDeclaration !is GotoDeclarationWrapper) {
-                ActionManager.getInstance().replaceAction(
-                    IdeActions.ACTION_GOTO_DECLARATION,
-                    GotoDeclarationWrapper(gotoDeclaration)
-                )
-            }
         }
     }
 
@@ -121,10 +119,14 @@ object LuaUnitFailureShortcuts {
      */
     private fun bindIntentionKeys() {
         val keymap = KeymapManager.getInstance().activeKeymap
-        // Both platform actions the previous build copied the keys from.
+        // The platform actions whose keys an earlier build could have copied
+        // onto an intention.
         val platform = listOf(
             IdeActions.ACTION_GOTO_DECLARATION,
-            IdeActions.ACTION_SHOW_DIFF_COMMON
+            IdeActions.ACTION_SHOW_DIFF_COMMON,
+            RELATED_ACTION,
+            STACK_UP_ACTION,
+            STACK_DOWN_ACTION
         ).flatMap { KeymapUtil.getActiveKeymapShortcuts(it).shortcuts.toList() }
 
         fun sync(intentions: List<Class<*>>, actionId: String) {
@@ -148,17 +150,16 @@ object LuaUnitFailureShortcuts {
         }
 
         sync(listOf(LuaUnitShowDiffIntention::class.java), DIFF_ACTION)
-        sync(
-            listOf(
-                LuaUnitShowTestIntention::class.java,
-                LuaUnitShowCaseTestsIntention::class.java,
-                LuaUnitShowFixtureIntention::class.java,
-                LuaUnitShowFixturesIntention::class.java,
-                LuaUnitShowFileTestIntention::class.java,
-                LuaUnitShowFileTestsIntention::class.java
-            ),
-            TESTS_ACTION
-        )
+        // The Related Symbol entry of Show Context Actions does the platform's
+        // own job: it carries the platform's own key, so the menu prints it and
+        // the key opens the same list from the keyboard. Only keyboard
+        // shortcuts are copied: a mouse one would run the intention on a
+        // Command-click.
+        sync(listOf(LuaUnitShowRelatedSymbolIntention::class.java), RELATED_ACTION)
+        // The two stack steps: their keys are the plugin's own actions, and
+        // the Alt+Enter entries print them the same way.
+        sync(listOf(LuaUnitGoUpStackIntention::class.java), STACK_UP_ACTION)
+        sync(listOf(LuaUnitGoDownStackIntention::class.java), STACK_DOWN_ACTION)
     }
 
     private fun wrap(
@@ -169,12 +170,6 @@ object LuaUnitFailureShortcuts {
     ) {
         val original = manager.getActionHandler(actionId) ?: return
         manager.setActionHandler(actionId, HintHandler(original, accepts, perform))
-    }
-
-    /** True when the action was invoked by one of the hint's diff keys. */
-    private fun isDiffKey(e: AnActionEvent): Boolean {
-        val event = e.inputEvent as? KeyEvent ?: return false
-        return KeymapUtil.isEventForAction(event, DIFF_ACTION)
     }
 
     /**
@@ -206,70 +201,6 @@ object LuaUnitFailureShortcuts {
                 if (failures.isNotEmpty()) {
                     ApplicationManager.getApplication().invokeLater {
                         LuaUnitFailureInlayHints.showDiff(project, failures)
-                    }
-                    return
-                }
-            }
-            original.actionPerformed(e)
-        }
-    }
-
-    /**
-     * Command/Ctrl+B: on a line a hint marks it opens the tests of that line;
-     * in a fixture file, the tests that used it; everywhere else the IDE's own
-     * Go to Declaration runs untouched.
-     */
-    private class GotoDeclarationWrapper(
-        private val original: AnAction
-    ) : AnAction() {
-
-        init {
-            templatePresentation.copyFrom(original.templatePresentation)
-        }
-
-        override fun getActionUpdateThread(): ActionUpdateThread = original.actionUpdateThread
-
-        override fun update(e: AnActionEvent) {
-            original.update(e)
-        }
-
-        override fun actionPerformed(e: AnActionEvent) {
-            val project = e.project
-            val editor = e.getData(CommonDataKeys.EDITOR)
-            val file = e.getData(CommonDataKeys.PSI_FILE)
-            if (project != null && editor != null && file != null) {
-                val line = editor.document.getLineNumber(editor.caretModel.offset) + 1
-                val cases = LuaUnitFailureInlayHints.failuresAt(project, file, line)
-                if (cases.isNotEmpty()) {
-                    // A key the user keeps on Go to Declaration and on the
-                    // hint's diff at once (Command+D was the platform's Show
-                    // Diff for years) is about the diff on a failed comparison;
-                    // anything else is the context menu's "Show Tests...".
-                    val diffKey = LuaUnitFailureShortcuts.isDiffKey(e)
-                    val comparisons = cases.filter { it.expected != null && it.actual != null }
-                    ApplicationManager.getApplication().invokeLater {
-                        if (diffKey && comparisons.isNotEmpty()) {
-                            LuaUnitFailureInlayHints.showDiff(project, comparisons)
-                        } else {
-                            LuaUnitFailureInlayHints.showTests(project, cases)
-                        }
-                    }
-                    return
-                }
-                // The declaration line of a case: its fixtures, the same entry
-                // the context menu offers.
-                val fixtures = declaredCasesAt(project, editor, file, line)
-                    .flatMap { it.fixtures }.distinct()
-                if (fixtures.isNotEmpty()) {
-                    ApplicationManager.getApplication().invokeLater {
-                        LuaUnitFixtureBlockInlays.openPaths(editor, fixtures)
-                    }
-                    return
-                }
-                val fileCases = LuaUnitFileCases.of(project, file)
-                if (fileCases.isNotEmpty()) {
-                    ApplicationManager.getApplication().invokeLater {
-                        LuaUnitFixtureNotificationProvider.show(project, editor.contentComponent, fileCases)
                     }
                     return
                 }

@@ -114,9 +114,17 @@ class LuaUnitFixtureNotificationProvider : EditorNotificationProvider {
         // note, not a link — the click goes to the name itself.
         val prefixes = prefixes(shown)
         val muted = ColorUtil.toHex(NamedColorUtil.getInactiveTextColor())
+        // A `setUp` of four suites of four files is called the same everywhere:
+        // a name that every entry has tells nothing apart, so the file alone is
+        // left in the header (the Related Symbol list shows the same thing).
+        val sameName = shown.size > 1 && shown.map { it.text }.distinct().size == 1
         shown.forEachIndexed { index, item ->
             if (index > 0) {
                 html.append(", ")
+            }
+            if (sameName) {
+                link("t$index", item.location, if (item.test.failed) FAILED_COLOR else PASSED_COLOR)
+                return@forEachIndexed
             }
             // The muted parts are links too: a click anywhere on the entry
             // opens the case (or the setUp) it names.

@@ -47,9 +47,12 @@ internal object LuaUnitCallStack {
         line: Int
     ): List<LuaUnitRunIndex.CallLink> {
         val index = LuaUnitRunIndex.getInstance(project)
-        val active = index.activeCaseKey()
-        val links = index.stackLinksIn(path)
-            .filter { active == null || it.caseKey == active }
+        // A stack is drawn only for the case the user opened from the run/debug
+        // tree: a run with many failures paints every stack at once otherwise,
+        // and a step of "some" stack says nothing — there is more than one
+        // frame on the line and the arrows would be a guess.
+        val active = index.activeCaseKey() ?: return emptyList()
+        val links = index.stackLinksIn(path).filter { it.caseKey == active }
         if (links.isEmpty()) {
             return emptyList()
         }
