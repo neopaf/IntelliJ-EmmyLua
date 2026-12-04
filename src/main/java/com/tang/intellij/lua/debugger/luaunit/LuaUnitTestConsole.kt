@@ -1067,15 +1067,19 @@ class LuaUnitTestConsole(
         // Without a locator the proxy answers "no location" and a double-click
         // on the node opens nothing.
         caseProxy.setLocator(LuaUnitTestLocator())
+        // The presentable name is the text the tree's incremental search
+        // matches, so it keeps the full LuaUnit name — `test_x` included: a
+        // case is found by the name it is declared with, not only by the
+        // short one the tree paints. The description stays in it for the
+        // same reason.
         caseProxy.setPresentableName(
-            if (case.description.isBlank()) case.displayName
-            else "${case.displayName} (${case.description})"
+            if (case.description.isBlank()) case.name
+            else "${case.name} (${case.description})"
         )
-        if (case.description.isNotBlank()) {
-            // The tree paints the description grey instead of the parentheses
-            // of the proxy name; the name itself stays searchable with it.
-            caseTexts[caseProxy] = LuaUnitHiddenIgnoredRenderer.CaseText(case.displayName, case.description)
-        }
+        // Every case gets a painted text, not only the one with a
+        // description: the proxy name is the full one, which the tree must
+        // not show (see [LuaUnitHiddenIgnoredRenderer]).
+        caseTexts[caseProxy] = LuaUnitHiddenIgnoredRenderer.CaseText(case.displayName, case.description)
         LuaUnitCopyTestNameAction.remember(caseProxy, case)
         if (case.ignored) {
             // A commented-out case: no run. The tree paints it as ignored by
@@ -1133,9 +1137,13 @@ class LuaUnitTestConsole(
         val node = caseProxies[key(suite.key, name)]
         if (node != null) {
             node.setTestIgnored(reason, "")
-            // The reason goes into the tree as the case's explanation.
-            val shown = node.presentableName
-            node.setPresentableName("$shown ($reason)")
+            // The reason goes into the tree as the case's explanation: the
+            // proxy name carries it for the search, the painted text shows it
+            // grey after the name.
+            node.setPresentableName("${node.presentableName} ($reason)")
+            caseTexts[node]?.let {
+                caseTexts[node] = LuaUnitHiddenIgnoredRenderer.CaseText(it.name, reason)
+            }
             node.setFinished()
             refreshCountsUp(node)
         }
