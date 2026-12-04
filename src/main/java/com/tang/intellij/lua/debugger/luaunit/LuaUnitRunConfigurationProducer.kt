@@ -174,7 +174,14 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
             return configuration.scopeKind == LuaUnitRunConfiguration.Kind.ALL
         }
         if (configuration.scopeKind == LuaUnitRunConfiguration.Kind.FILE) {
-            return true
+            // A file-scope configuration is the context of the file itself
+            // (its first line, or a place that is no case at all), never of a
+            // case inside it. Matching here regardless of the element let a
+            // file configuration the user had already run (its tab says
+            // "test_file.lua") win over the case entry on every case node of
+            // that file, so the tree offered "Run 'test_file.lua'" where the
+            // case itself was meant.
+            return isFileStart(file, element) || LuaUnitCaseAtCaret.find(file, element) == null
         }
         if (configuration.scopeKind == LuaUnitRunConfiguration.Kind.ALL) {
             return false
