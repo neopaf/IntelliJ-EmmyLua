@@ -343,7 +343,10 @@ not prose — they never become part of a description.
 - `LuaUnitCaseAtCaret` / `LuaUnitDataSources` — resolve the element under the
   caret (or a data row) to a case name for the gutter and the producer.
 - `LuaUnitRunnerScript` — unpacks the bundled `luaunit/` scripts (they cannot
-  be loaded from inside a jar) and builds the interpreter command line.
+  be loaded from inside a jar) and builds the interpreter command line. The
+  scripts live in `lib/luaunit-*.jar` of the plugin; when they cannot be found
+  at all (a plugin installed as its single inner jar has no scripts), the run
+  fails with that explanation instead of a relative path Lua cannot open.
 - `emmylua_luaunit.lua` — the bundled runner: loads the test file with plain
   LuaUnit semantics, emits line-based markers (`CASE`, `SKIP`, `FAIL`, `DONE`,
   `FILE`) that the IDE parses into the tree.
