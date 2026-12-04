@@ -136,7 +136,10 @@ comment wins over the lines above it:
 
 The tree shows the description in parentheses next to the case name. The
 structural lines of a commented-out table (`--{`, `--}`, `--[[`) are code,
-not prose — they never become part of a description.
+not prose — they never become part of a description. A line that merely opens
+a parenthesis continues the sentence (`-- (MNRFSO, osa_subtype=MN_INTERNET).`)
+and stays prose; only a line of punctuation or a call cut after its arguments
+(`-- ("VSEUNLIM", "06", …),`) counts as code.
 
 ## Running
 
