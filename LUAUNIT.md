@@ -239,8 +239,15 @@ not prose — they never become part of a description.
 - A line with several failures ends with ` (N tests)`: on an assertion line the
   suffix opens the list of tests (`Select test to go to (N)`), whose entry goes
   to the declaration the tree's double-click goes to; on a row's header it is
-  drawn the same way but leads nowhere. With one failure there is no suffix;
-  the case opened from the tree is the exception below.
+  drawn the same way but leads nowhere. A line whose only failure is one
+  test ends with that test's short name (`(test_x)`): the reader sees at once
+  which case broke.
+- The case the editor works on is the one the caret stands on: putting the
+  caret on a line where **one** test failed selects that test, and the tests
+  tree shows its node selected, exactly as after a click on it. The hint then
+  shows that case's text and name, `Related Symbol` goes to it at once, and
+  the call-stack steps are offered. A line where several tests failed gives no
+  choice — the run does not say which of them the reader means.
 - When several tests failed on the same line with **different** texts, the hint
   hides the texts and reads `Click here/tree to select test (N)` in the link
   colour; a click opens the list of tests. A case opened from the run/debug

@@ -47,11 +47,16 @@ internal object LuaUnitCallStack {
         line: Int
     ): List<LuaUnitRunIndex.CallLink> {
         val index = LuaUnitRunIndex.getInstance(project)
-        // A stack is drawn only for the case the user opened from the run/debug
-        // tree: a run with many failures paints every stack at once otherwise,
-        // and a step of "some" stack says nothing — there is more than one
-        // frame on the line and the arrows would be a guess.
-        val active = index.activeCaseKey() ?: return emptyList()
+        // A stack is drawn for the case the user chose: one opened from the
+        // run/debug tree, or the only one that failed on the line the caret
+        // stands on (the caret selects it — see [LuaUnitCaretSelection]). A
+        // line where several cases failed says nothing about which trace is
+        // meant, and every stack of the run would paint at once.
+        val active = index.activeCaseKey()
+            ?: LocalFileSystem.getInstance().findFileByPath(path)
+                ?.let { LuaUnitFailureInlayHints.failuresAt(project, it, line).singleOrNull() }
+                ?.key()
+            ?: return emptyList()
         val links = index.stackLinksIn(path).filter { it.caseKey == active }
         if (links.isEmpty()) {
             return emptyList()
@@ -81,6 +86,13 @@ internal object LuaUnitCallStack {
 
     /** Opens the frame a step leads to. */
     fun navigate(project: Project, link: LuaUnitRunIndex.CallLink) {
+        // The step is the user's choice of the case: the run/debug tree
+        // selects it, as a click on the case would, and the editor marks the
+        // stack of that very case from now on.
+        if (LuaUnitRunIndex.getInstance(project).setActiveCaseByKey(link.caseKey)) {
+            LuaUnitHighlights.refreshMarks(project, "stack step")
+        }
+        LuaUnitTestConsole.selectCase(project, link.caseKey)
         val frame = link.target
         val file = LocalFileSystem.getInstance().findFileByPath(frame.file) ?: return
         OpenFileDescriptor(project, file, (frame.line - 1).coerceAtLeast(0), 0).navigate(true)
