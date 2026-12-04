@@ -24,6 +24,7 @@ import com.intellij.execution.testframework.sm.runner.SMTRunnerEventsAdapter
 import com.intellij.execution.testframework.sm.runner.SMTRunnerEventsListener
 import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.io.FileUtil
 import java.nio.file.Path
@@ -95,6 +96,13 @@ class LuaUnitTestConsole(
     private val journal = ArrayList<() -> Unit>()
 
     private val caseProxies = ConcurrentHashMap<String, SMTestProxy>()
+
+    /**
+     * The tree node of every finished case, by [LuaUnitRunIndex.CaseResult.key]:
+     * the editor's "this is the case I look at" choice selects the node in the
+     * tests tree (see [selectCase]).
+     */
+    private val caseNodes = ConcurrentHashMap<String, SMTestProxy>()
 
     /**
      * The tree text of a case: its own name and the description the tree shows
@@ -290,6 +298,9 @@ class LuaUnitTestConsole(
         // overload wraps it into a Base view), and the SM view is the one whose
         // tree double-click goes through the test locator.
         consoleView = SMTestRunnerConnectionUtil.createConsole(properties)
+        // The editor selects a case of the latest run (see [selectCase]): the
+        // project keeps this console while the run's tab lives.
+        CONSOLES[configuration.project] = java.lang.ref.WeakReference(this)
         // The `file:line` references of a case's output become clickable here:
         // the SM view prints a node's output through the console, and the
         // filter turns them into hyperlinks on their way.
@@ -374,6 +385,27 @@ class LuaUnitTestConsole(
             copyAction.registerCustomShortcutSet(copyKeys, tree)
         }
         return consoleView
+    }
+
+    /**
+     * Selects the node of the case behind [key] in this run's tree. The
+     * selection is the platform's own — the node gets the selection colour and
+     * the tree scrolls to it, exactly as after a click on it — and the
+     * listeners fire, so the "Open Source" actions see the same case the
+     * reader does.
+     */
+    private fun selectCaseInTree(key: String) {
+        if (!::consoleView.isInitialized) {
+            return
+        }
+        val node = caseNodes[key] ?: return
+        val project = configuration.project
+        ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || !::consoleView.isInitialized) {
+                return@invokeLater
+            }
+            consoleView.resultsViewer?.selectAndNotify(node)
+        }
     }
 
     /**
@@ -1204,7 +1236,16 @@ class LuaUnitTestConsole(
         // The editor integrations (code vision, the fixture panel, the project
         // view) read this map after the run; it is filled per case so a partial
         // run keeps the records of the cases it did not touch.
-        rememberCaseResult(suite, name, failure, caseFixtures, fixturePath)
+        val record = rememberCaseResult(suite, name, failure, caseFixtures, fixturePath)
+        // The very node the tree shows for this case: the editor selects it
+        // when the reader chooses the case by the caret or a stack step.
+        caseNodes[record.key()] = node
+        // The caret may have chosen this case before the run reported it (the
+        // reader opened the failure line while the suite was still going): the
+        // node appears already selected.
+        if (LuaUnitRunIndex.getInstance(configuration.project).activeCaseKey() == record.key()) {
+            selectCase(configuration.project, record.key())
+        }
     }
 
     /**
@@ -1264,7 +1305,7 @@ class LuaUnitTestConsole(
         failure: LuaUnitProtocol.Failure?,
         fixtures: List<String>,
         fixturePath: String?
-    ) {
+    ): LuaUnitRunIndex.CaseResult {
         // A file may keep an old copy of a test under `--[[ ... ]]` next to the
         // one that really runs; both carry the same LuaUnit name. The run's
         // case is the live one — a commented-out twin is never executed, so its
@@ -1331,6 +1372,7 @@ class LuaUnitTestConsole(
                 result.errorLine = result.declarationLine
             }
         }
+        return result
     }
 
     /** The first line of a failure message, trimmed: the diff panel shows the rest. */
@@ -1807,6 +1849,25 @@ class LuaUnitTestConsole(
         "$count $word" + (if (count == 1) "" else "s")
 
     companion object {
+        /**
+         * The console of the last run of a project: the editor's choice of the
+         * case (the caret on a line of one failure, a stack step) selects its
+         * node in that console's tree.
+         */
+        private val CONSOLES =
+            java.util.concurrent.ConcurrentHashMap<Project, java.lang.ref.WeakReference<LuaUnitTestConsole>>()
+
+        /**
+         * Selects the tree node of the case behind [key] in the project's last
+         * run — the node the reader would select with a click in the tests
+         * tree. A case the run does not show (a filtered one, or a run of
+         * another project) is left alone.
+         */
+        fun selectCase(project: Project, key: String) {
+            val console = CONSOLES[project]?.get() ?: return
+            console.selectCaseInTree(key)
+        }
+
         /** How many frames of a failure a run keeps for the call-stack marks. */
         private const val MAX_STACK_FRAMES = 50
 

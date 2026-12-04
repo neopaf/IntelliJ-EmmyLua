@@ -231,7 +231,16 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     else -> ""
                 }
                 val shownCount = if (mixed) 1 else count
-                val shownName = if (mixed) null else activeName
+                // A line with a single failure belongs to that one test: its
+                // own name says which case broke, and putting the caret on the
+                // line selects that case in the tests tree (see
+                // [LuaUnitCaretSelection]).
+                val shownName = when {
+                    mixed -> null
+                    activeName != null -> activeName
+                    count == 1 -> shortNameOf(site.failure)
+                    else -> null
+                }
                 // A long line leaves no room for the hint after the code: it
                 // goes above the line instead of running off the screen. The
                 // hint above starts in the column its line starts in (the same
@@ -249,7 +258,10 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 // is made when the platform asks for the failure's place), and
                 // a hint that moves to the top as the name arrives is a blink.
                 // Without the name the decision is the same on both passes.
-                val hintWidth = hintWidthOf(editor, site, label, shownValues, shownCount, null)
+                // The name of a line's only failure is always shown, so it is
+                // measured as well: nothing changes when the line is selected.
+                val widthName = if (count == 1) shownName else null
+                val hintWidth = hintWidthOf(editor, site, label, shownValues, shownCount, widthName)
                 val top = site.line != site.failure.declarationLine &&
                     isLongLine(editor, document, site.line, hintWidth)
                 val indentWidth = if (top) {
@@ -1066,6 +1078,20 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 .refreshAndFindFileByIoFile(file)
                 ?.takeIf { it.isValid } ?: return
             LuaUnitNavigation.open(project, virtualFile, line, true)
+        }
+
+        /**
+         * The same for a file given by its [VirtualFile]: the call-stack steps
+         * ask for the line's only failure without walking the PSI themselves.
+         */
+        fun failuresAt(
+            project: Project,
+            file: com.intellij.openapi.vfs.VirtualFile,
+            line: Int
+        ): List<LuaUnitRunIndex.CaseResult> {
+            val psi = com.intellij.psi.PsiManager.getInstance(project).findFile(file)
+                ?: return emptyList()
+            return failuresAt(project, psi, line)
         }
 
         /**

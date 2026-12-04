@@ -224,6 +224,18 @@ class LuaUnitRunIndex(private val project: Project) :
         return changed
     }
 
+    /**
+     * Makes the case behind [key] the chosen one — the step of its stack names
+     * the case by that key, never by the file and the name apart.
+     */
+    fun setActiveCaseByKey(key: String): Boolean {
+        val case = caseByKey(key) ?: return false
+        return setActiveCase(case.testFile, case.caseName)
+    }
+
+    /** The record behind [key] (see [CaseResult.key]), or null. */
+    fun caseByKey(key: String): CaseResult? = state.cases.firstOrNull { it.key() == key }
+
     /** Forgets the chosen case: the next run shows no stack until a click. */
     fun clearActiveCase() {
         activeKey = null

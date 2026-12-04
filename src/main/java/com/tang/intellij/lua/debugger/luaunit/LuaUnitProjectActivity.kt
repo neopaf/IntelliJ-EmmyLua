@@ -22,6 +22,10 @@ class LuaUnitProjectActivity : ProjectActivity {
         // for the tests) are taken over at the actions' level, once, whether
         // the project has a manifest or not.
         LuaUnitFailureShortcuts.install()
+        // The caret on a line of one failure selects that test: the hint, the
+        // Related Symbol list and the stack steps then speak about it, and the
+        // tests tree shows its node selected.
+        LuaUnitCaretSelection.install(project)
         val basePath = project.basePath ?: return
         val manifest = listOf(
             Path.of(basePath, "run_tests.lua"),
