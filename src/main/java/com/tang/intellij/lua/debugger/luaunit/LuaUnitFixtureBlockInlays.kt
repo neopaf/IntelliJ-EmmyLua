@@ -314,11 +314,7 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                     continue
                 }
                 val renderer = inlay.renderer as? Renderer ?: continue
-                renderer.partAt(point.x - bounds.x, point.y - bounds.y)?.let { part ->
-                    com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-                        .info("fixture hit: point=$point bounds=$bounds part=${part.label}")
-                    return part
-                }
+                renderer.partAt(point.x - bounds.x, point.y - bounds.y)?.let { return it }
             }
             return null
         }
