@@ -89,6 +89,10 @@ abstract class LuaUnitSuiteAction(private val debug: Boolean) : AnAction() {
     override fun actionPerformed(event: AnActionEvent) {
         val project = event.project ?: return
         val file = selectedSuiteFile(event) ?: return
+        // A suite (file) node runs its whole file through this action: the line
+        // tells it apart from a case entry in `idea.log`.
+        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
+            .info("suite node: run file '$file' debug=$debug")
         val template = templateFor(project, file) ?: return
         val settings = LuaUnitRunConfigurations.reuseOrCreate(project, template) ?: return
         ProgramRunnerUtil.executeConfiguration(

@@ -269,6 +269,14 @@ class LuaUnitRunConfiguration(project: Project, factory: ConfigurationFactory)
 
     override fun getState(executor: Executor, executionEnvironment: ExecutionEnvironment): RunProfileState {
         val debug = executor.id == DefaultDebugExecutor.EXECUTOR_ID
+        // Which profile the platform really starts: the tab name alone does not
+        // say whether a case, a file or the manifest was chosen. Sent with the
+        // rest of the LuaUnit lines into `idea.log` for a misbehaving run.
+        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+            "start '$name' debug=$debug kind=$scopeKind scope=$scopeFile case=$scopeName" +
+                    " pattern=$casePattern selected=${selectedCases.size}" +
+                    " files=${scopeFiles.size} workDir=$workingDir"
+        )
         // The runner allocates the debugger port before this state runs; the
         // port is handed over through the user data of the environment.
         val port = executionEnvironment.getUserData(LuaUnitDebugger.PORT_KEY)

@@ -136,8 +136,7 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
         }
 
         val caseName = LuaUnitCaseAtCaret.find(file, element)
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-            .info("configureFor caseAtCaret=${caseName?.name} pattern=${caseName?.pattern} element=${element.text.take(40)}")
+        log("configureFor caseAtCaret=${caseName?.name} pattern=${caseName?.pattern} element=${element.text.take(40)}")
         if (caseName != null) {
             // scopeName must be the FULL case name ("TestSuite.test_x"): the
             // tree of a one-case run matches its node by it.
@@ -151,6 +150,22 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
     }
 
     override fun isConfigurationFromContext(configuration: LuaUnitRunConfiguration, context: ConfigurationContext): Boolean {
+        val matches = matchesContext(configuration, context)
+        // The menu of a tests-tree node is built from these answers: when the
+        // tree offers the wrong entry, this line says which configuration was
+        // asked about, what the node's location was and what the answer was.
+        com.intellij.openapi.diagnostic.Logger.getInstance(LOG_CATEGORY).info(
+            "matches '${configuration.name}' kind=${configuration.scopeKind}" +
+                    " scope=${configuration.scopeFile} name=${configuration.scopeName}" +
+                    " selected=${configuration.selectedCases.size}" +
+                    " location=${context.location?.javaClass?.simpleName}" +
+                    " element=${context.psiLocation?.text?.take(40)?.replace('\n', ' ') ?: "none"}" +
+                    " -> $matches"
+        )
+        return matches
+    }
+
+    private fun matchesContext(configuration: LuaUnitRunConfiguration, context: ConfigurationContext): Boolean {
         (context.location as? LuaUnitSourceLocation)?.let { location ->
             val suite = location.generatedSuite
             val caseName = location.generatedCase
@@ -196,6 +211,10 @@ class LuaUnitRunConfigurationProducer : LazyRunConfigurationProducer<LuaUnitRunC
     private fun isManifestName(name: String): Boolean =
         LuaTestManifest.MANIFEST_NAMES.any { it == name }
 
+    private fun log(message: String) {
+        com.intellij.openapi.diagnostic.Logger.getInstance(LOG_CATEGORY).info(message)
+    }
+
     /**
      * True when [element] sits on the very first leaf of [file] — the line the
      * file-scope marker and Alt+Enter entry belong to.
@@ -230,3 +249,7 @@ private fun LuaUnitRunConfiguration.configureScope(
     failedCases = emptyList()
     workingDir = LuaUnitProjectRoot.of(path)?.toString() ?: workingDir
 }
+
+/** The logger category of the whole LuaUnit integration: `idea.log` is
+ *  filtered by it when a run or a tree entry misbehaves. */
+private const val LOG_CATEGORY = "LuaUnit"

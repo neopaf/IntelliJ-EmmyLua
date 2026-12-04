@@ -190,8 +190,14 @@ class LuaUnitTestLocator : SMTestLocator {
             file = ownReference.removePrefix("file://").removePrefix("file:")
             line = 1
         }
-        val virtualFile = findFile(project, file) ?: return null
-        val psiFile = PsiManager.getInstance(project).findFile(virtualFile) ?: return null
+        val virtualFile = findFile(project, file) ?: run {
+            LOG.info("resolve: no file for '$reference'")
+            return null
+        }
+        val psiFile = PsiManager.getInstance(project).findFile(virtualFile) ?: run {
+            LOG.info("resolve: no PSI for '$reference' (${virtualFile.path})")
+            return null
+        }
         // A case always has a line; a reference without one opens the file at
         // its first line and is not a case (fixture frames go through here).
         val element = elementAtLine(psiFile, line)
@@ -207,8 +213,12 @@ class LuaUnitTestLocator : SMTestLocator {
                 // Lua script. Refusing the location leaves the node without
                 // a Run entry of its own, which is exactly right — its run is
                 // the generated case's, not the module's.
+                LOG.info("resolve: no element on '$reference' line $line of ${virtualFile.path}")
                 return null
             }
+        if (generatedSuite != null || generatedCase != null) {
+            LOG.info("resolve: generated '$reference' suite=$generatedSuite case=$generatedCase")
+        }
         return LuaUnitSourceLocation(
             element, project, virtualFile, (line - 1).coerceAtLeast(0),
             generatedSuite, generatedCase
@@ -296,6 +306,10 @@ class LuaUnitTestLocator : SMTestLocator {
          * same node starts belongs to the generator file.
          */
         internal const val GENERATED_CASE_MARK = "\u0001"
+
+        /** `idea.log` is filtered by this category when a tree node misbehaves. */
+        private val LOG: com.intellij.openapi.diagnostic.Logger =
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
     }
 }
 
