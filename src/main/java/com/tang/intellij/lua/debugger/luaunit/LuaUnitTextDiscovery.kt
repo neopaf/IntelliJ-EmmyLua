@@ -294,14 +294,23 @@ object LuaUnitTextDiscovery {
     /**
      * The free comment lines directly above [line] (1-based), in source order.
      *
+     * <p>A single blank line between the comment and the declaration does not
+     * detach it: a comment, a blank line and then the `function` is still the
+     * case's description, and the project writes its cases that way. A blank
+     * line inside the comment or a second one above the declaration ends it,
+     * the way a code line does.
+     *
      * <p>A line belongs to the description only when it is a `--` comment with
      * text: the structural lines of a commented-out table (`--{`, `--},`,
      * `--[[`) are code, not prose, and the commented code inside a block must
      * not leak into the name.
      */
     private fun commentsAbove(lines: List<String>, line: Int): List<String> {
-        val result = ArrayDeque<String>()
         var index = line - 2
+        if (index >= 0 && lines[index].isBlank()) {
+            index--
+        }
+        val result = ArrayDeque<String>()
         while (index >= 0) {
             val raw = lines[index].trim()
             if (raw.isEmpty()) {
@@ -328,11 +337,14 @@ object LuaUnitTextDiscovery {
      * True for a line of explanation, false for a commented-out fragment of code.
      *
      * <p>A line of punctuation only (the `{` and `},` of a commented-out table)
-     * is code, and so is a call cut after its arguments
-     * ("-- (\"VSEUNLIM\", \"06\", …),"). A sentence may itself open a
-     * parenthesis ("-- (MNRFSO, osa_subtype=MN_INTERNET)."): such a line is
-     * prose and must not cut the explanation above a case, which is what a
-     * look at the first character alone used to do.
+     * is code, and so is an opener of a table or of a key (`--{ x },`,
+     * `--["k"] = 1`) and the tail of an argument list (`-- , v.opts`).
+     *
+     * <p>A parenthesis is not a marker of code: the comments above a case use
+     * it for a tail of the sentence ("-- (MNRFSO, osa_subtype=MN_INTERNET).")
+     * and for the parameters the case was recorded with
+     * ("-- (uli_3, is_roaming_3, zone_3, \"R\", [2001, 4012], 4012),"). Cutting
+     * the description at such a line leaves the case with none at all.
      */
     private fun isProse(text: String): Boolean {
         if (text.isEmpty()) {
@@ -341,12 +353,7 @@ object LuaUnitTextDiscovery {
         if (text.all { it in STRUCTURE }) {
             return false
         }
-        // An opener of a commented-out table or key (`--{ x },`, `--["k"] = 1`)
-        // and the tail of an argument list (`-- , v.opts`).
         if (text.first() in "{}[]<>" || text.first() == ',') {
-            return false
-        }
-        if (text.first() == '(' && isArgumentList(text)) {
             return false
         }
         // `id = '…'`, `desc = …`, `hexData = …`: a commented-out field.
@@ -356,15 +363,6 @@ object LuaUnitTextDiscovery {
         }
         return true
     }
-
-    /**
-     * True for a line that cuts a commented-out call after its arguments
-     * ("-- (\"VSEUNLIM\", \"06\", \"…\"),"): it ends with a comma, the way an
-     * element of an argument list does, while a sentence in parentheses ends
-     * with a full stop or a word.
-     */
-    private fun isArgumentList(text: String): Boolean =
-        text.substringBefore('#').trimEnd().endsWith(",")
 
     /**
      * The rows of a data table: every `{ ... }` at depth 2 of the outermost
