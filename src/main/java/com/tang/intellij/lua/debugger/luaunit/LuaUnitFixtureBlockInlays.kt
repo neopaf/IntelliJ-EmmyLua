@@ -29,9 +29,6 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.ui.SimpleListCellRenderer
 import java.awt.Cursor
 import java.awt.Point
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
-import java.awt.event.MouseMotionAdapter
 import java.util.WeakHashMap
 
 /**
@@ -241,22 +238,20 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                 return
             }
             editor.putUserData(MOUSE_INSTALLED, Unit)
+            // The point of a raw AWT event is not the point the inlays are
+            // laid out at: the same click comes from the editor component with
+            // an offset of tens of thousands of pixels, so a hint of one line
+            // lands inside the fixtures block of another. The editor's own
+            // events carry the very point `Inlay.bounds` uses.
             editor.addEditorMouseListener(object : com.intellij.openapi.editor.event.EditorMouseListener {
                 override fun mouseClicked(event: com.intellij.openapi.editor.event.EditorMouseEvent) {
                     handleClick(editor, event.mouseEvent.point)
                 }
             })
-            // A block inlay can swallow the editor's mouse events: the raw
-            // listener of the component sees the click anyway.
-            editor.contentComponent.addMouseListener(object : MouseAdapter() {
-                override fun mouseClicked(event: MouseEvent) {
-                    handleClick(editor, event.point)
-                }
-            })
-            editor.contentComponent.addMouseMotionListener(object : MouseMotionAdapter() {
-                override fun mouseMoved(event: MouseEvent) {
+            editor.addEditorMouseMotionListener(object : com.intellij.openapi.editor.event.EditorMouseMotionListener {
+                override fun mouseMoved(event: com.intellij.openapi.editor.event.EditorMouseEvent) {
                     editor.contentComponent.cursor =
-                        if (hit(editor, event.point) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+                        if (hit(editor, event.mouseEvent.point) != null) Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                         else Cursor.getDefaultCursor()
                 }
             })
@@ -319,7 +314,11 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                     continue
                 }
                 val renderer = inlay.renderer as? Renderer ?: continue
-                renderer.partAt(point.x - bounds.x, point.y - bounds.y)?.let { return it }
+                renderer.partAt(point.x - bounds.x, point.y - bounds.y)?.let { part ->
+                    com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
+                        .info("fixture hit: point=$point bounds=$bounds part=${part.label}")
+                    return part
+                }
             }
             return null
         }
