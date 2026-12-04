@@ -43,11 +43,30 @@ object LuaUnitRunnerScript {
      * platform leaves a real file under `lib/` next to the plugin's main jar.
      * The class loader path (`plugin/classes/...`) only exists in a development
      * sandbox, where the scripts are not packed anywhere; both are tried.
+     *
+     * <p>When the script cannot be found at all, the run must fail with an
+     * explanation rather than with a relative path: a plugin installed from its
+     * inner jar alone (instead of the distribution, where `luaunit-*.jar` sits
+     * in `lib/`) has no scripts, and Lua would only report that it cannot open
+     * the relative path.
      */
     fun path(): String {
-        val resolved = resolve(RUNNER) ?: RUNNER
-        com.intellij.openapi.diagnostic.Logger.getInstance(LuaUnitRunnerScript::class.java)
-            .info("LuaUnit runner: " + resolved)
+        val resolved = resolve(RUNNER)
+        val logger = com.intellij.openapi.diagnostic.Logger.getInstance(LuaUnitRunnerScript::class.java)
+        if (resolved == null) {
+            val where = pluginDirectory()?.absolutePath ?: "<no plugin directory>"
+            val jars = pluginJars().joinToString(", ") { it.absolutePath }.ifEmpty { "<none>" }
+            logger.error("LuaUnit runner is not found; plugin directory: $where; jars: $jars")
+            // ExecutionException is what the platform shows to the user as the
+            // reason a run did not start (prepare() throws it the same way).
+            throw com.intellij.execution.ExecutionException(
+                "The LuaUnit runner script is missing from the plugin, so the tests cannot run: " +
+                        "`luaunit-*.jar` is not in the plugin's `lib` folder. " +
+                        "The plugin looks installed incompletely (a single jar instead of the " +
+                        "distribution); reinstall it from its distribution zip."
+            )
+        }
+        logger.info("LuaUnit runner: $resolved")
         return resolved
     }
 
@@ -57,18 +76,49 @@ object LuaUnitRunnerScript {
     /** Path of the mobdebug module the plugin bundles. */
     fun mobdebugDirectory(): String? = extractDirectory("debugger/mobdebug")?.absolutePath
 
-    /** The plugin directory as the platform sees it, from the loaded class. */
+    /**
+     * The plugin directory as the platform sees it, from the loaded class.
+     *
+     * <p>The plugin's own `plugin.xml` is found first, and its location decides
+     * the root: `<plugin>/classes/META-INF/plugin.xml` in a development sandbox,
+     * `<plugin>/lib/<jar>!/META-INF/plugin.xml` in an installed plugin. A plugin
+     * installed as a single jar straight into `plugins/` has no root of its own
+     * (there is no `lib` folder around it), and `null` is returned.
+     */
     private fun pluginDirectory(): java.io.File? {
         val pluginXml = LuaUnitRunnerScript::class.java.classLoader
             .getResource("META-INF/plugin.xml")
             ?: return null
         return when (pluginXml.protocol) {
-            "file" -> java.io.File(pluginXml.toURI()).parentFile?.parentFile?.parentFile
-            "jar" -> java.io.File(
-                (pluginXml.openConnection() as java.net.JarURLConnection).jarFileURL.toURI()
-            ).parentFile?.parentFile
+            "file" -> {
+                val metaInf = java.io.File(pluginXml.toURI()).parentFile ?: return null
+                val owner = metaInf.parentFile ?: return null
+                if (owner.name == "classes") owner.parentFile else owner
+            }
+            "jar" -> {
+                val jar = java.io.File(
+                    (pluginXml.openConnection() as java.net.JarURLConnection).jarFileURL.toURI()
+                )
+                // A normal install keeps the jars in `<plugin>/lib`; a jar that
+                // sits in `plugins/` itself is the whole plugin.
+                jar.parentFile?.takeIf { it.name == "lib" }?.parentFile
+            }
             else -> null
         }
+    }
+
+    /**
+     * The jar this class is loaded from.
+     *
+     * <p>Only a plugin installed as a single jar directly in `plugins/` has no
+     * plugin directory; its own jar is then the only place the scripts could
+     * come from, and it is tried as well.
+     */
+    private fun ownJar(): java.io.File? {
+        val location = LuaUnitRunnerScript::class.java.protectionDomain
+            ?.codeSource?.location ?: return null
+        val file = java.io.File(location.toURI())
+        return file.takeIf { it.isFile && it.name.endsWith(".jar") }
     }
 
     /**
@@ -77,12 +127,13 @@ object LuaUnitRunnerScript {
      * plugin's jars second.
      */
     private fun resolve(relativePath: String): String? {
-        val directory = pluginDirectory() ?: return null
         // Development sandbox: an unpacked classes directory.
-        java.io.File(directory, "classes/$relativePath").takeIf { it.isFile }
-            ?.let { return it.absolutePath }
-        java.io.File(directory, relativePath).takeIf { it.isFile }
-            ?.let { return it.absolutePath }
+        pluginDirectory()?.let { directory ->
+            java.io.File(directory, "classes/$relativePath").takeIf { it.isFile }
+                ?.let { return it.absolutePath }
+            java.io.File(directory, relativePath).takeIf { it.isFile }
+                ?.let { return it.absolutePath }
+        }
         // The runner requires `emmylua_diff.lua` next to itself, so the whole
         // scripts directory is unpacked — never the runner file alone: the
         // directory stamp would then look complete without the diff module,
@@ -105,14 +156,17 @@ object LuaUnitRunnerScript {
      * a partial or stale copy cannot pass for a complete one.
      */
     private fun extractDirectory(relativePath: String): java.io.File? {
-        val directory = pluginDirectory() ?: return null
         // A development sandbox and an installed plugin keep their resources
-        // as real folders — check them before looking inside the jars.
-        java.io.File(directory, "classes/$relativePath")
-            .takeIf { it.isDirectory }?.let { return it }
-        java.io.File(directory, relativePath)
-            .takeIf { it.isDirectory }?.let { return it }
-        val stamp = pluginJars().maxOfOrNull { it.lastModified() } ?: 0L
+        // as real folders — check them before looking inside the jars. A plugin
+        // installed as one jar in `plugins/` has no directory at all; its
+        // scripts can only come from the jars below.
+        pluginDirectory()?.let { directory ->
+            java.io.File(directory, "classes/$relativePath")
+                .takeIf { it.isDirectory }?.let { return it }
+            java.io.File(directory, relativePath)
+                .takeIf { it.isDirectory }?.let { return it }
+        }
+        val stamp = pluginJars().maxOfOrNull { it.lastModified() } ?: return null
         val base = java.io.File(System.getProperty("java.io.tmpdir"), "emmylua-luaunit-$stamp")
         val target = java.io.File(base, relativePath)
         if (target.isDirectory && target.listFiles()?.isNotEmpty() == true) {
@@ -142,9 +196,15 @@ object LuaUnitRunnerScript {
 
     /** The plugin's jars, our own scripts jar first. */
     private fun pluginJars(): List<java.io.File> {
-        val directory = pluginDirectory() ?: return emptyList()
-        val lib = java.io.File(directory, "lib")
-        val jars = lib.listFiles { file -> file.name.endsWith(".jar") }?.toList() ?: return emptyList()
+        val jars = ArrayList<java.io.File>()
+        pluginDirectory()?.let { directory ->
+            java.io.File(directory, "lib")
+                .listFiles { file -> file.name.endsWith(".jar") }
+                ?.let { jars.addAll(it) }
+        }
+        // A plugin installed as one jar in `plugins/`: there is no `lib` to
+        // list, so its own jar is the only candidate.
+        ownJar()?.let { jar -> if (jars.none { it == jar }) jars.add(jar) }
         return jars.sortedByDescending { it.name.startsWith("luaunit") }
     }
 
