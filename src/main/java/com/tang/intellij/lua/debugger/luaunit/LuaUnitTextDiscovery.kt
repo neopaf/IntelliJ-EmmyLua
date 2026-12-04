@@ -320,13 +320,33 @@ object LuaUnitTextDiscovery {
         return result.toList()
     }
 
-    /** True for a line of explanation, false for a commented-out fragment of code. */
+    /** The characters a commented-out structure line is made of: `{`, `},`,
+     *  `],` and the like. */
+    private const val STRUCTURE = "{}[](),;"
+
+    /**
+     * True for a line of explanation, false for a commented-out fragment of code.
+     *
+     * <p>A line of punctuation only (the `{` and `},` of a commented-out table)
+     * is code, and so is a call cut after its arguments
+     * ("-- (\"VSEUNLIM\", \"06\", …),"). A sentence may itself open a
+     * parenthesis ("-- (MNRFSO, osa_subtype=MN_INTERNET)."): such a line is
+     * prose and must not cut the explanation above a case, which is what a
+     * look at the first character alone used to do.
+     */
     private fun isProse(text: String): Boolean {
         if (text.isEmpty()) {
             return false
         }
-        val first = text.first()
-        if (first in "{}[]()<>" || first == ',' ) {
+        if (text.all { it in STRUCTURE }) {
+            return false
+        }
+        // An opener of a commented-out table or key (`--{ x },`, `--["k"] = 1`)
+        // and the tail of an argument list (`-- , v.opts`).
+        if (text.first() in "{}[]<>" || text.first() == ',') {
+            return false
+        }
+        if (text.first() == '(' && isArgumentList(text)) {
             return false
         }
         // `id = '…'`, `desc = …`, `hexData = …`: a commented-out field.
@@ -336,6 +356,15 @@ object LuaUnitTextDiscovery {
         }
         return true
     }
+
+    /**
+     * True for a line that cuts a commented-out call after its arguments
+     * ("-- (\"VSEUNLIM\", \"06\", \"…\"),"): it ends with a comma, the way an
+     * element of an argument list does, while a sentence in parentheses ends
+     * with a full stop or a word.
+     */
+    private fun isArgumentList(text: String): Boolean =
+        text.substringBefore('#').trimEnd().endsWith(",")
 
     /**
      * The rows of a data table: every `{ ... }` at depth 2 of the outermost
