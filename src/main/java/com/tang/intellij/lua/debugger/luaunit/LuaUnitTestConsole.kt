@@ -22,6 +22,7 @@ import com.intellij.execution.testframework.sm.SMTestRunnerConnectionUtil
 import com.intellij.execution.testframework.sm.runner.SMTestProxy
 import com.intellij.execution.testframework.sm.runner.SMTRunnerEventsAdapter
 import com.intellij.execution.testframework.sm.runner.SMTRunnerEventsListener
+import com.intellij.execution.testframework.sm.runner.states.TestStateInfo
 import com.intellij.execution.testframework.sm.runner.ui.SMTRunnerConsoleView
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
@@ -935,16 +936,12 @@ class LuaUnitTestConsole(
                     node.setTestFailed(
                         stored.message.ifEmpty { stored.failureText },
                         trace,
-                        false
+                        // The state of the replayed run: an `ERROR` case is the
+                        // platform's error, not a failed assertion.
+                        stored.error
                     )
                 }
-                var ancestor = node.parent
-                while (ancestor != null) {
-                    if (!ancestor.isDefect) {
-                        ancestor.setTestFailed("Contains failed tests", null, false)
-                    }
-                    ancestor = ancestor.parent
-                }
+                markAncestorsFailed(node, stored.error)
                 failures.add(LuaUnitFailure(suite.displayName, stored.caseName))
             }
             node.setFinished()
@@ -959,6 +956,28 @@ class LuaUnitTestConsole(
         root?.setFinished()
         updateGroupCounts()
         updateStatusLineLive()
+    }
+
+    /**
+     * Marks the groups above a failed [node]: the suite, the section and the
+     * root take the defect of their children. The platform does not propagate
+     * a child's defect upwards, and a group's icon follows its own state, so
+     * every ancestor is marked here.
+     *
+     * <p>A group of errors is the platform's "error", not a failed assertion:
+     * its icon is the red circle of the worst child, and a later failed
+     * assertion must not repaint such a group as "failed".
+     */
+    private fun markAncestorsFailed(node: SMTestProxy, isError: Boolean) {
+        var ancestor = node.parent
+        while (ancestor != null) {
+            val alreadyError =
+                ancestor.magnitudeInfo == TestStateInfo.Magnitude.ERROR_INDEX
+            if (!alreadyError && (isError || !ancestor.isDefect)) {
+                ancestor.setTestFailed("Contains failed tests", null, isError)
+            }
+            ancestor = ancestor.parent
+        }
     }
 
     /** The traceback of a restored failure, rebuilt from its stored frames. */
@@ -1252,7 +1271,8 @@ class LuaUnitTestConsole(
             // then the trace), while a hand-printed trace could land before
             // the message. The tree node still opens the case's declaration —
             // see [LuaUnitConsoleProperties.getErrorNavigatable].
-            if (failure.expected != null && failure.actual != null) {
+            val comparison = failure.expected != null && failure.actual != null
+            if (comparison) {
                 // The platform's comparison panel with its "<Click to see
                 // difference>" link: (message, stackTrace, actual, expected).
                 // The message is cut to its first line: a table comparison
@@ -1302,14 +1322,10 @@ class LuaUnitTestConsole(
             // A group (the suite, the section, the root) does not turn red by
             // itself: SMTestProxy does not propagate a child's defect upwards,
             // and a group's icon follows its own state. Mark every ancestor,
-            // the way the platform runners' trees do.
-            var ancestor = node.parent
-            while (ancestor != null) {
-                if (!ancestor.isDefect) {
-                    ancestor.setTestFailed("Contains failed tests", null, false)
-                }
-                ancestor = ancestor.parent
-            }
+            // the way the platform runners' trees do. The state repeats the
+            // node's own: a comparison is "failed" even when LuaUnit reported
+            // its status as an error.
+            markAncestorsFailed(node, !comparison && failure.isError)
             failures.add(LuaUnitFailure(suite.displayName, failure.name))
         } else {
             // A green case prints neither its "PASSED" line nor its fixtures
@@ -1435,6 +1451,11 @@ class LuaUnitTestConsole(
         result.generated = case?.generated == true
         result.failed = failure != null
         result.comparison = failure?.expected != null && failure.actual != null
+        // LuaUnit's `ERROR` is the platform's "error", its `FAIL` is "failed":
+        // the state is stored so a restored tree shows the same icon. A
+        // comparison is "failed" whatever the status says — the tree shows the
+        // not-equal mark and the diff, not the error circle.
+        result.error = failure?.isError == true && !result.comparison
         // The fixtures are exactly what this run saw. A record of a previous
         // run must not carry over: a case that fails before it reads a file,
         // or a file taken out of the test's own reading, would keep a stale
@@ -1515,6 +1536,7 @@ class LuaUnitTestConsole(
         result.generated = false
         result.failed = false
         result.comparison = false
+        result.error = false
         result.fixtures = fixtures.mapNotNull { resolveFixture(it) }.distinct().toMutableList()
     }
 
@@ -1557,6 +1579,7 @@ class LuaUnitTestConsole(
         val result = fileRecord(suite)
         result.failed = true
         result.comparison = failure.expected != null && failure.actual != null
+        result.error = failure.isError && !result.comparison
         result.message = failure.message
         result.expected = failure.expected
         result.actual = failure.actual

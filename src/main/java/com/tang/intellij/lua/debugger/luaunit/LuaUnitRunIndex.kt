@@ -75,11 +75,21 @@ class LuaUnitRunIndex(private val project: Project) :
          */
         var runId: Long = 0
         /**
-         * The failure carried an expected/actual pair: the tree paints such a
-         * case with the "failed" cross, every other failure with the error
-         * circle. The gutter and the inlay must repeat that icon exactly.
+         * The failure carried an expected/actual pair: the tree shows the
+         * platform's comparison panel and the plugin's own not-equal mark.
+         * Whether the failure is a failed assertion or an error is [error], a
+         * separate state of the platform.
          */
         var comparison: Boolean = false
+        /**
+         * The platform's "error" state, not "failed": LuaUnit reported the case
+         * as `ERROR` (a raised exception, a broken `setUp`), not as `FAIL`, and
+         * the failure carries no expected/actual pair — a comparison is always
+         * "failed", whatever the status says. The tree paints such a case with
+         * the red error circle, and a restored tree must repeat the state of the
+         * run it replays rather than mark every failure as a failed assertion.
+         */
+        var error: Boolean = false
         /**
          * The record stands for a table's `setUp`, not for a case: its
          * fixtures are shown above the method, and no gutter mark of a test
@@ -260,6 +270,13 @@ class LuaUnitRunIndex(private val project: Project) :
         for (case in state.cases) {
             if (case.fileLevel && case.caseName != FILE_RECORD) {
                 case.caseName = FILE_RECORD
+            }
+            // Records written by an earlier version kept the raw LuaUnit
+            // status: a comparison carried the error flag too, and a restored
+            // group showed the error circle over children painted as failed
+            // comparisons.
+            if (case.comparison) {
+                case.error = false
             }
         }
         // A suite used to get a file-level record too, carrying the files its
