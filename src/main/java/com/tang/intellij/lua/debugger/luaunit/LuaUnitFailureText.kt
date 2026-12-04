@@ -66,7 +66,7 @@ object LuaUnitFailureText {
         val act = VALUE_ACTUAL.find(message)?.groupValues?.get(1)?.trim()
             ?: Regex("""(?m)^but was:\s*\n\s*(.+)""").find(message)?.groupValues?.get(1)?.trim()
         val detail = if (!exp.isNullOrEmpty() && act != null) {
-            "${clip(exp.trimEnd())} → ${clip(act.trimEnd())}"
+            "${clip(dropComma(exp))} → ${clip(dropComma(act))}"
         } else {
             essence(message)
         }
@@ -80,17 +80,18 @@ object LuaUnitFailureText {
      * The first line where the two values differ, for a table comparison: the
      * whole documents are shown by the diff behind the click.
      *
-     * <p>A trailing comma of a JSON element is not part of the difference: a
-     * pair that differs only by it says nothing about the document (the next
-     * element was added or removed). Such a pair hands the answer to the next
-     * line, which shows what really changed; when the next line does not differ
+     * <p>A trailing comma of a JSON element is not part of the value: it is the
+     * separator of the dump, not the data, so it is taken off both values.
+     * A line that differs *only* by it says nothing about the document (the
+     * next element was added or removed): such a line hands the answer to the
+     * next one, which shows what really changed; when no later line differs
      * either, the comma is the whole difference and it is kept.
      */
     private fun pair(expected: String, actual: String): Pair<String, String> {
         val left = expected.lines()
         val right = actual.lines()
         if (left.size == 1 && right.size == 1) {
-            return left[0].trim() to right[0].trim()
+            return dropComma(left[0].trim()) to dropComma(right[0].trim())
         }
         val common = minOf(left.size, right.size)
         var index = 0
@@ -103,12 +104,12 @@ object LuaUnitFailureText {
             val nextAt = left.getOrNull(index + 1)?.trim()
             val nextWas = right.getOrNull(index + 1)?.trim()
             if (nextAt != null && nextWas != null && nextAt != nextWas) {
-                return nextAt to nextWas
+                return dropComma(nextAt) to dropComma(nextWas)
             }
             // Only the comma differs: keep it, the hint must say what it is.
             return at.trimEnd() to was.trimEnd()
         }
-        return at to was
+        return dropComma(at) to dropComma(was)
     }
 
     /**
@@ -192,9 +193,10 @@ object LuaUnitFailureText {
     private fun dropComma(value: String): String = value.trimEnd().trimEnd(',').trimEnd()
 
     /**
-     * One difference, shortened to [MAX_VALUE] with an ellipsis. A trailing
-     * comma is kept: the separator of a JSON element is part of the value the
-     * dump wrote, and it is what the pair may differ by.
+     * One difference, shortened to [MAX_VALUE] with an ellipsis. The trailing
+     * comma of a JSON element has already been taken off by [pair]: the
+     * separator is not part of the value, only the one case where the two
+     * values differ by it alone keeps it.
      */
     private fun clip(value: String): String =
         if (value.length <= MAX_VALUE) value else value.take(MAX_VALUE) + "…"
