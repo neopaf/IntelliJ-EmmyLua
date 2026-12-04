@@ -283,7 +283,10 @@ not prose — they never become part of a description.
   several different comparisons on the line and no case chosen in the tree —
   the list of them (`Select test to show diff (N)`). The platform's own
   `Command/Ctrl+D` is wrapped on a marked line and does the same; away from
-  such a line it keeps its usual meaning (compare with the clipboard).
+  such a line it keeps its usual meaning (compare with the clipboard). The same
+  holds when the key is remapped in *Settings | Keymap* to *Duplicate Line* or
+  *Go to Declaration*: on a marked line it still opens the diff, everywhere
+  else those actions keep their own job.
 - A click on the hint opens its list at the mouse pointer: the suffix is the
   list of tests, the text of a comparison its diff. On an `error()` the text is
   red and underlined and leads to the test; a case known from the tree is never
