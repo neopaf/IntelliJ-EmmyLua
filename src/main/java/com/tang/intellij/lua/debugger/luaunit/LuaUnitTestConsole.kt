@@ -636,6 +636,9 @@ class LuaUnitTestConsole(
         suites: List<LuaUnitSuite>,
         processGroup: LuaUnitProcessGroupHandler? = null
     ): List<ProcessHandler> {
+        // The tab of this run is the one a restart restores: the index keeps
+        // the configuration it belongs to.
+        LuaUnitRunIndex.getInstance(configuration.project).noteConfiguration(configuration.name)
         // The run begins: the marks of the previous one must not be read as
         // this run's results while it goes.
         progressPublished = false
@@ -842,6 +845,106 @@ class LuaUnitTestConsole(
         // child is in place; deferred to the EDT like every other tree edit.
         updateGroupCounts()
     }
+
+    /**
+     * Fills the already built tree with the results of the last run, without
+     * any process: the tab a restart brings back. A stored case is matched to
+     * its node by the file it ran from and the name the console reported; a
+     * case whose node is not in this tree (the file is gone from the manifest,
+     * the scope changed) is skipped.
+     *
+     * <p>The stack and the two compared values are stored with the record (see
+     * [LuaUnitRunIndex.CaseResult]), so the restored tree opens the same diff
+     * and the same frames a live run had.
+     */
+    fun restore(cases: Collection<LuaUnitRunIndex.CaseResult>) {
+        synchronized(lock) { restoreLocked(cases) }
+    }
+
+    private fun restoreLocked(cases: Collection<LuaUnitRunIndex.CaseResult>) {
+        if (root == null) {
+            return
+        }
+        for (stored in cases) {
+            val file = try {
+                java.io.File(stored.testFile).toPath()
+            } catch (e: Exception) {
+                continue
+            }
+            val suite = suites.firstOrNull { sameFile(file, it.file) } ?: continue
+            val known = suite.cases.firstOrNull {
+                it.name == stored.caseName || it.displayName == stored.caseName
+            } ?: continue
+            val node = caseProxies[key(suite.key, known.name)] ?: continue
+            if (stored.failed) {
+                val trace = stackTextOf(stored)
+                val expected = stored.expected
+                val actual = stored.actual
+                if (expected != null && actual != null) {
+                    // The same shape a live comparison gets: the values in the
+                    // output, the platform's panel for the diff.
+                    val values = buildString {
+                        append("expected: ").append(expected).append('\n')
+                        append("actual: ").append(actual)
+                        if (!trace.isNullOrEmpty()) {
+                            append('\n').append(trace)
+                        }
+                    }
+                    node.setTestComparisonFailed(
+                        shortMessage(stored.message.ifEmpty { stored.failureText }),
+                        values,
+                        LuaUnitFixtureMatch.renderLike(stored.fixturePath, actual) ?: actual,
+                        expected,
+                        null,
+                        stored.fixturePath,
+                        false
+                    )
+                } else {
+                    node.setTestFailed(
+                        stored.message.ifEmpty { stored.failureText },
+                        trace,
+                        false
+                    )
+                }
+                var ancestor = node.parent
+                while (ancestor != null) {
+                    if (!ancestor.isDefect) {
+                        ancestor.setTestFailed("Contains failed tests", null, false)
+                    }
+                    ancestor = ancestor.parent
+                }
+                failures.add(LuaUnitFailure(suite.displayName, stored.caseName))
+            }
+            node.setFinished()
+            finishedCases.add(node)
+            refreshCountsUp(node)
+        }
+        // The groups of a live run are closed by their suites' events; nothing
+        // will close them here, and an open group is painted as failed.
+        for (node in groupLabels.keys) {
+            node.setFinished()
+        }
+        root?.setFinished()
+        updateGroupCounts()
+        updateStatusLineLive()
+    }
+
+    /** The traceback of a restored failure, rebuilt from its stored frames. */
+    private fun stackTextOf(case: LuaUnitRunIndex.CaseResult): String? {
+        if (case.stack.isEmpty()) {
+            return null
+        }
+        return buildString {
+            append("stack traceback:")
+            for (frame in case.stack) {
+                append("\n\t").append(frame.file).append(':').append(frame.line)
+                if (frame.functionName.isNotEmpty()) {
+                    append(": in ").append(frame.functionName)
+                }
+            }
+        }
+    }
+
 
     /** A suite's or case's file as an absolute path: relative files (the
       * manifest's entries, a discovery source) resolve from the project root,

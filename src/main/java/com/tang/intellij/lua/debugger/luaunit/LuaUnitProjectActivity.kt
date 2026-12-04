@@ -22,6 +22,10 @@ class LuaUnitProjectActivity : ProjectActivity {
         // for the tests) are taken over at the actions' level, once, whether
         // the project has a manifest or not.
         LuaUnitFailureShortcuts.install()
+        // The tab of the last run is rebuilt when the user opens the Run (or
+        // Debug) tool window: the platform does not restore run tabs, and the
+        // results of a LuaUnit run are in the workspace file.
+        LuaUnitRunRestoreOpener.arm(project)
         val basePath = project.basePath ?: return
         val manifest = listOf(
             Path.of(basePath, "run_tests.lua"),

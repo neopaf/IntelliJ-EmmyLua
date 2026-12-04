@@ -30,7 +30,6 @@ import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
-import com.intellij.util.xmlb.annotations.Transient
 
 /**
  * What the last LuaUnit runs taught the IDE about the test files and the data
@@ -120,28 +119,22 @@ class LuaUnitRunIndex(private val project: Project) :
          */
         var declarationText: String = ""
         /**
-         * The text of the failure, the compared values and the fixture they
-         * come from are a run's own data: they are not stored in the workspace
-         * file (two whole JSON documents per case made it huge and slow to
-         * save), so they live in memory for the session that produced them.
-         * The fixture path is short and is kept: a record restored after a
-         * restart still says where its expected value came from.
+         * The text of the failure and the two compared values, stored whole in
+         * the workspace file along with the rest of the record. A comparison
+         * carries two JSON documents per case, so the file grows with the
+         * number of failed comparisons of the last run — expected, and the
+         * price of having the diff and the failed comparison after a restart.
          */
-        @Transient
         var message: String = ""
-        @Transient
         var expected: String? = null
-        @Transient
         var actual: String? = null
         /** The file the expected value of a table comparison was read from. */
         var fixturePath: String? = null
         /**
-         * The frames of the failure's traceback, deepest first. The gutter
-         * walks them upwards, and only for the case the user last opened from
-         * the test tree — so the stack is a run's own data and lives in memory
-         * for the session that produced it, not in the workspace file.
+         * The frames of the failure's traceback, deepest first: the gutter walks
+         * them upwards and the failure's links open them. Stored with the rest
+         * of the record, so the stack of a failure survives a restart.
          */
-        @Transient
         var stack: MutableList<StackFrame> = ArrayList()
 
         fun key(): String = canonical(testFile) + "\u0000" + caseName
@@ -176,6 +169,8 @@ class LuaUnitRunIndex(private val project: Project) :
         var lastRun: Long = 0
         /** The number of the last published run: [CaseResult.runId] of its cases. */
         var runCounter: Long = 0
+        /** The configuration the last run belonged to: the tab to restore. */
+        var lastConfigurationName: String = ""
     }
 
     private var state = State()
@@ -269,6 +264,7 @@ class LuaUnitRunIndex(private val project: Project) :
             it.cases = ArrayList(merged.values)
             it.lastRun = state.lastRun
             it.runCounter = state.runCounter
+            it.lastConfigurationName = state.lastConfigurationName
         }
         directoryCache = null
         lineCache = emptyMap()
@@ -329,6 +325,34 @@ class LuaUnitRunIndex(private val project: Project) :
         // The workspace is saved by the platform on its own schedule; saving
         // here meant serialising hundreds of case records (with their messages)
         // right in the middle of the run's completion.
+    }
+
+    /**
+     * Remembers which configuration is running: the tab of the last run is
+     * restored for it after a restart. The console calls this once per run,
+     * before the suites start.
+     */
+    @Synchronized
+    fun noteConfiguration(name: String) {
+        state.lastConfigurationName = name
+    }
+
+    /** The configuration the last run belonged to, or an empty name. */
+    @Synchronized
+    fun lastConfigurationName(): String = state.lastConfigurationName
+
+    /**
+     * The cases of the last published run — the tree a restored tab shows. A
+     * run publishes its cases in portions, all of them carrying its [State.runCounter];
+     * the records of the runs before keep their own numbers and are left out.
+     * A state of an older format has no run numbers at all: everything it
+     * holds is the best guess of "the last run".
+     */
+    @Synchronized
+    fun lastRunCases(): List<CaseResult> {
+        val runId = state.runCounter
+        val last = if (runId > 0) state.cases.filter { it.runId == runId } else state.cases
+        return if (last.isEmpty()) state.cases else last
     }
 
     /**
