@@ -189,10 +189,19 @@ not prose — they never become part of a description.
 - Framework frames (`luaunit.lua`, the runner itself, `[C]`) are stripped from
   failure traces; the remaining `file.lua:line` references are clickable.
 - Plain test output (`print`, `dbg`) goes to the case node it belongs to.
+- A failure caught and re-raised (`error(e)` after `pcall`) reports its **root
+  cause**: the reason the console saw is shown instead of the wrapper's own
+  message, and the call stack of the case is kept for the steps.
 - **Copy Test Name** in the tree's context menu copies the name LuaUnit itself
   accepts: `test_ccri_cps_fail` for a declared function, the row's own
   `ccri_int` for a generated case. The description the tree shows in
   parentheses is never copied.
+- The last run's tab is rebuilt after an IDE restart, once the Run (or Debug)
+  tool window is opened: the tree, the totals, the per-case output and the
+  comparison panel come back the way the workspace file kept them — and the
+  editor marks and fixtures with them. So do the failure hints: the diff and
+  the call stack of a case open as they did before the restart (the failure
+  texts are kept for that).
 
 ## In the editor
 
@@ -231,8 +240,10 @@ not prose — they never become part of a description.
   field of the row. The case's own header is no fallback — the hint's suffix
   leads there, where the fixtures are.
 - The hint reads `-- 200 ❌ 403`: the icon is the separator, the expected value
-  is plain, the actual one is bold in the palette's error colour, each clipped
-  to 32 characters. A comparison's text is a link (hyperlink colour,
+  is plain, the actual one is bold in the palette's error colour. The values are
+  shown whole — a long one is not cut with an ellipsis — and what both of them
+  share (`a.b.c = ` in a table comparison) is dimmed once, in front. A
+  comparison's text is a link (hyperlink colour,
   underlined): a click opens the diff, or — on a line with several different
   comparisons — the list of them (`Select test to show diff (N)`). An
   `error()` has no diff: its text is red and underlined, and leads to the tests.
@@ -263,6 +274,10 @@ not prose — they never become part of a description.
   the platform goes there at once, without a popup. The declaration of a
   generated case opens on its `id =` / `desc =` field, never on the opening `{`
   of the data table.
+- *Go To | Symbol* (`Cmd/Ctrl+Alt+Shift+N`) lists the cases generated from data
+  rows as `Suite:test_x`, next to the declared functions; the entry opens the
+  row itself (its `id`/`desc`). A declared case is a symbol of its own already
+  and is not repeated there.
 - **Show Diff** stands in the root of the editor context menu, before the
   platform's *Compare with Clipboard*: it opens the failure's diff, or — with
   several different comparisons on the line and no case chosen in the tree —
