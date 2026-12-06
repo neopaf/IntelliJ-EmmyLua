@@ -636,6 +636,62 @@ local function dumpGlobals(context)
     append(context, ']')
 end
 
+-- The function of the case that is running: the definition (function/desc/id)
+-- is read from it when the case fails.
+local currentCaseFunc = nil
+
+-- The declaration of the running case as "file:line": the state window shows
+-- it as the position of its "test" frame.
+local caseSource = nil
+
+local function caseSourceParts(source)
+    if type(source) ~= 'string' then
+        return '', 0
+    end
+    local file, line = source:match('^(.*):(%d+)$')
+    if file == nil then
+        return '', 0
+    end
+    return file, tonumber(line) or 0
+end
+
+--- The method name of a case without the `test_` prefix: the id of its data
+--- row (`TestSuite.test_CCR_5G` -> `CCR_5G`).
+local function caseId(name)
+    local method = name:match('^[^%.]+%..+$') and name:match('^[^%.]+%.(.+)$') or name
+    return method:match('^test_(.+)$') or method
+end
+
+--- The doc comment above the case's declaration: the `--- ...` lines right
+--- above the `function` line, deepest first.
+local function caseDescription(func)
+    if func == nil or debug == nil or debug.getinfo == nil then
+        return ''
+    end
+    local ok, def = pcall(debug.getinfo, func, 'S')
+    if not ok or def == nil or type(def.source) ~= 'string'
+        or def.source:sub(1, 1) ~= '@' then
+        return ''
+    end
+    local path = def.source:sub(2)
+    local parts = {}
+    local number = (tonumber(def.linedefined) or 0) - 1
+    while number >= 1 do
+        local line = sourceLine(path, number)
+        if line == nil then
+            break
+        end
+        local text = line:match('^%s*%-%-%-%s?(.*)$')
+        if text ~= nil then
+            table.insert(parts, 1, text)
+        elseif not line:match('^%s*$') then
+            break
+        end
+        number = number - 1
+    end
+    return table.concat(parts, ' ')
+end
+
 --- The whole snapshot of a failed case as one JSON line.
 local function buildSnapshot(name)
     if debug == nil or debug.getinfo == nil then
@@ -643,6 +699,13 @@ local function buildSnapshot(name)
     end
     local context = newSnapshotContext()
     append(context, '{"version":1,"name":' .. jsonQuote(tostring(name or '')) .. ',')
+    -- What the case is: the frame "test" of the state window reads it.
+    local testFile, testLine = caseSourceParts(caseSource)
+    append(context, '"test":{"function":' .. jsonQuote(tostring(name or ''))
+        .. ',"id":' .. jsonQuote(caseId(tostring(name or '')))
+        .. ',"desc":' .. jsonQuote(caseDescription(currentCaseFunc))
+        .. ',"file":' .. jsonQuote(testFile)
+        .. ',"line":' .. testLine .. '},')
     local okFrames = pcall(dumpFrames, context)
     if not okFrames then
         context.truncated = true
@@ -1134,6 +1197,7 @@ local function traced(func)
     return function(...)
         local args = table.pack(...)
         local results = table.pack(xpcall(function()
+            currentCaseFunc = func
             return func(table.unpack(args, 1, args.n))
         end, function(err)
             caseTraceback = debug.traceback(tostring(err), 2)
@@ -1219,6 +1283,7 @@ end
 
 local function startCase(name)
     currentCase = name
+    caseSource = sources and sources[name] or nil
     caseFilesSeen = {}
     caseTraceback = nil
     emitMark('CASE', name)

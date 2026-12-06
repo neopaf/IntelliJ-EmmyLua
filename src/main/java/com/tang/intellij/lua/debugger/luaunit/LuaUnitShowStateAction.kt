@@ -30,37 +30,48 @@ import com.intellij.openapi.actionSystem.AnActionEvent
  * key and the menu entry are for the other half of the answer — the state the
  * case had when it failed.
  */
-class LuaUnitShowStateAction : AnAction(
+class LuaUnitShowStateAction @JvmOverloads constructor(
+    private val console: LuaUnitTestConsole? = null
+) : AnAction(
     "Show State at Failure",
     "Open the Lua state the selected test had at the moment of the failure",
-    AllIcons.Actions.StartDebugger
+    AllIcons.Actions.Preview
 ) {
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
     override fun update(event: AnActionEvent) {
-        event.presentation.isEnabledAndVisible = selectedKey(event) != null
+        // The toolbar of the run's tab has no tree in its context: the case is
+        // the one the console's tree has selected. The button is shown on the
+        // tab of a LuaUnit run and nowhere else; without a selection it stays
+        // visible and disabled, so it can be found without a context menu.
+        val console = consoleFor(event)
+        // The visibility is not touched: an action of the run's own toolbar
+        // must stay on it even while no case is selected (a hidden button is
+        // gone until the next run). Only the enabled state follows the tree.
+        event.presentation.isEnabled =
+            console != null && proxy(event)?.let { console.keyOfProxy(it) } != null
     }
 
     override fun actionPerformed(event: AnActionEvent) {
-        val tree = tree(event)
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
-            "show state: tree=${tree != null} key=${selectedKey(event)}"
-        )
-        if (tree == null) {
-            return
-        }
-        val proxy = tree.selectedTest as? com.intellij.execution.testframework.sm.runner.SMTestProxy
-            ?: return
-        LuaUnitTestConsole.consoleFor(tree)?.showState(proxy)
+        val proxy = proxy(event) ?: return
+        consoleFor(event)?.showState(proxy)
     }
 
-    private fun selectedKey(event: AnActionEvent): String? {
-        val tree = tree(event) ?: return null
-        val proxy = tree.selectedTest as? com.intellij.execution.testframework.sm.runner.SMTestProxy
-            ?: return null
-        return LuaUnitTestConsole.consoleFor(tree)?.keyOfProxy(proxy)
+    /** The tree's case, or the case the console's tree shows (the toolbar). */
+    private fun proxy(event: AnActionEvent): com.intellij.execution.testframework.sm.runner.SMTestProxy? {
+        val selected = tree(event)?.selectedTest as? com.intellij.execution.testframework.sm.runner.SMTestProxy
+        return selected ?: consoleFor(event)?.selectedProxy()
     }
+
+    /**
+     * The console this action works on: its own, the one that owns the tree,
+     * or — on the toolbar of the Run tab — the console of the selected tab.
+     */
+    private fun consoleFor(event: AnActionEvent): LuaUnitTestConsole? =
+        console
+            ?: tree(event)?.let { LuaUnitTestConsole.consoleFor(it) }
+            ?: event.project?.let { LuaUnitTestConsole.consoleForProject(it) }
 
     private fun tree(event: AnActionEvent): SMTRunnerTestTreeView? {
         // The context menu carries the view; a key press carries the focused

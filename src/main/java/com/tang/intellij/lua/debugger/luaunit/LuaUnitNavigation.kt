@@ -58,7 +58,32 @@ object LuaUnitNavigation {
         val offset = offset(project, virtualFile, line) ?: start
         // OpenFileDescriptor takes a 0-based line and a column, not an offset.
         val column = (offset - start).coerceAtLeast(0)
-        OpenFileDescriptor(project, virtualFile, index, column).navigate(requestFocus)
+        val descriptor = OpenFileDescriptor(project, virtualFile, index, column)
+        val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
+            .openTextEditor(descriptor, requestFocus)
+        if (editor == null) {
+            descriptor.navigate(requestFocus)
+            return
+        }
+        // The caret and the scroll are set explicitly: a reused editor does
+        // not always follow the descriptor, and the click looked like a no-op.
+        editor.caretModel.moveToOffset(start + column)
+        editor.scrollingModel.scrollToCaret(
+            com.intellij.openapi.editor.ScrollType.CENTER
+        )
+        // The editor of a tab that has just been activated may be laid out
+        // after this call: the caret is set once more on the next tick.
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || editor.isDisposed) {
+                return@invokeLater
+            }
+            runCatching {
+                editor.caretModel.moveToOffset(start + column)
+                editor.scrollingModel.scrollToCaret(
+                    com.intellij.openapi.editor.ScrollType.CENTER
+                )
+            }
+        }
     }
 
     /**

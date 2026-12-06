@@ -114,6 +114,14 @@ class LuaUnitTestConsole(
     )
 
     /**
+     * The records this run reported, by key. The click on a case of this tab
+     * must keep working after another run started: the project index drops the
+     * records of the previous run (a fresh run repaints the editor), while the
+     * tab that is still open stays clickable.
+     */
+    private val caseRecords = java.util.concurrent.ConcurrentHashMap<String, LuaUnitRunIndex.CaseResult>()
+
+    /**
      * The tree text of a case: its own name and the description the tree shows
      * grey to the right of it. The proxy keeps the name WITH the description in
      * parentheses — the tests tree's speed search matches that text — while the
@@ -412,6 +420,31 @@ class LuaUnitTestConsole(
     /** The run index key of the case behind [proxy], if the tree shows one. */
     fun keyOfProxy(proxy: SMTestProxy): String? = caseKeys[proxy]
 
+    /** True when this console is shown in the selected tab of the Run tool window. */
+    fun isInSelectedTab(): Boolean {
+        if (!::consoleView.isInitialized) {
+            return false
+        }
+        val toolWindow = com.intellij.openapi.wm.ToolWindowManager.getInstance(configuration.project)
+            .getToolWindow(com.intellij.execution.executors.DefaultRunExecutor.getRunExecutorInstance().toolWindowId)
+            ?: return false
+        val content = toolWindow.contentManager.selectedContent ?: return false
+        return javax.swing.SwingUtilities.isDescendingFrom(consoleView.component, content.component)
+    }
+
+    /** The case the tree of this console has selected, if any. */
+    fun selectedProxy(): SMTestProxy? {
+        if (!::consoleView.isInitialized) {
+            return null
+        }
+        val trees = ArrayList<com.intellij.execution.testframework.sm.runner.ui.SMTRunnerTestTreeView>()
+        findTestTrees(consoleView.component, trees)
+        for (tree in trees) {
+            (tree.selectedTest as? SMTestProxy)?.let { return it }
+        }
+        return null
+    }
+
     /** Opens the captured state of the case behind [proxy]. */
     fun showState(proxy: SMTestProxy) {
         caseKeys[proxy]?.let { LuaUnitSnapshots.getInstance(configuration.project).show(it) }
@@ -469,8 +502,10 @@ class LuaUnitTestConsole(
                 if (event.button != java.awt.event.MouseEvent.BUTTON1 || event.clickCount != 2) {
                     return
                 }
-                val path = tree.getPathForLocation(event.x, event.y) ?: return
-                val proxy = tree.getSelectedTest(path) ?: return
+                val path = tree.getPathForLocation(event.x, event.y)
+                    ?: tree.getClosestPathForLocation(event.x, event.y) ?: return
+                val proxy = com.intellij.execution.testframework.sm.runner.ui.SMTRunnerTestTreeView.getTestProxyFor(path.lastPathComponent)
+                    ?: return
                 val key = caseKeys[proxy]
                 com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
                     "snapshot click: proxy=${proxy.javaClass.simpleName} known=${key != null} " +
@@ -503,8 +538,22 @@ class LuaUnitTestConsole(
                 if (event.button != java.awt.event.MouseEvent.BUTTON1) {
                     return
                 }
-                val path = tree.getPathForLocation(event.x, event.y) ?: return
-                val proxy = tree.getSelectedTest(path) ?: return
+                val path = tree.getPathForLocation(event.x, event.y)
+                    ?: tree.getClosestPathForLocation(event.x, event.y) ?: return
+                // The proxy of the clicked path, not of the current selection:
+                // the selection is moved after the press, and the first click
+                // on another row would otherwise act on the previous case.
+                val proxy = com.intellij.execution.testframework.sm.runner.ui.SMTRunnerTestTreeView.getTestProxyFor(path.lastPathComponent)
+                    ?: return
+                // A double click anywhere on the line opens the state: the row
+                // is wider than its text, and the platform's own click handler
+                // may not see the second press outside the text.
+                if (event.clickCount >= 2) {
+                    caseKeys[proxy]?.let {
+                        LuaUnitSnapshots.getInstance(configuration.project).show(it)
+                    }
+                    return
+                }
                 caseKeys[proxy]?.let(::openAtFailure)
             }
         })
@@ -536,28 +585,32 @@ class LuaUnitTestConsole(
      */
     private fun openAtFailure(key: String) {
         val project = configuration.project
-        val case = LuaUnitRunIndex.getInstance(project).caseByKey(key) ?: return
+        // The tab outlives the project index: a run of one case (the window's
+        // "Debug This Test") clears the index and republishes only its own
+        // case, and the click on this tab must still find the record.
+        val case = caseRecords[key] ?: LuaUnitRunIndex.getInstance(project).caseByKey(key) ?: return
         val declarationFile = case.declarationFile.ifEmpty { case.testFile }
         val declarationLine = case.declarationLine
         com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
             if (project.isDisposed) {
                 return@invokeLater
             }
-            if (case.generated && declarationLine > 0) {
-                val field = namedFieldLine(project, declarationFile, declarationLine, case.message)
-                if (field > 0) {
-                    open(project, declarationFile, field)
-                    return@invokeLater
-                }
+            var chosenFile = declarationFile
+            var chosenLine = declarationLine
+            val field = if (case.generated && declarationLine > 0) {
+                namedFieldLine(project, declarationFile, declarationLine, case.message)
+            } else {
+                0
             }
-            val errorLine = case.errorLine
-            if (case.errorFile.isNotEmpty() && errorLine > 0 &&
-                !(case.errorFile == declarationFile && errorLine == declarationLine)
+            if (field > 0) {
+                chosenLine = field
+            } else if (case.errorFile.isNotEmpty() && case.errorLine > 0 &&
+                !(case.errorFile == declarationFile && case.errorLine == declarationLine)
             ) {
-                open(project, case.errorFile, errorLine)
-                return@invokeLater
+                chosenFile = case.errorFile
+                chosenLine = case.errorLine
             }
-            open(project, declarationFile, declarationLine)
+            open(project, chosenFile, chosenLine)
         }
     }
 
@@ -574,7 +627,9 @@ class LuaUnitTestConsole(
         if (virtualFile == null) {
             return
         }
-        LuaUnitNavigation.open(project, virtualFile, line, false)
+        // With the focus: without it the caret of an already open editor may
+        // stay where it was, and the click looks like a no-op.
+        LuaUnitNavigation.open(project, virtualFile, line, true)
     }
 
     /** The line of the field a generated case's message names, or 0. */
@@ -1119,6 +1174,7 @@ class LuaUnitTestConsole(
             // does: the state of its case is looked up by the run index key.
             caseNodes[stored.key()] = node
             caseKeys[node] = stored.key()
+            caseRecords[stored.key()] = stored
             refreshCountsUp(node)
         }
         // The groups of a live run are closed by their suites' events; nothing
@@ -1571,10 +1627,16 @@ class LuaUnitTestConsole(
         // view) read this map after the run; it is filled per case so a partial
         // run keeps the records of the cases it did not touch.
         val record = rememberCaseResult(suite, name, failure, caseFixtures, fixturePath)
+        // A case that passed has no state at failure any more: the record of a
+        // previous run must not answer the click on this green node.
+        if (!record.failed) {
+            LuaUnitSnapshots.getInstance(configuration.project).remove(record.testFile, name)
+        }
         // The very node the tree shows for this case: the editor selects it
         // when the reader chooses the case by the caret.
         caseNodes[record.key()] = node
         caseKeys[node] = record.key()
+        caseRecords[record.key()] = record
         // The caret may have chosen this case before the run reported it (the
         // reader opened the failure line while the suite was still going): the
         // node appears already selected.
@@ -2207,6 +2269,9 @@ class LuaUnitTestConsole(
 
         /** The console of [tree], when the tree belongs to a LuaUnit run. */
         fun consoleFor(tree: javax.swing.JTree): LuaUnitTestConsole? = CONSOLES_BY_TREE[tree]?.get()
+
+        /** The console of the project's latest run: the toolbar of its tab. */
+        fun consoleForProject(project: Project): LuaUnitTestConsole? = CONSOLES[project]?.get()
 
         /**
          * Selects the tree node of the case behind [key] in the project's last

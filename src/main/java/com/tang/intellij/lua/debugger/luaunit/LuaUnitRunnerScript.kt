@@ -253,12 +253,12 @@ object LuaUnitRunnerScript {
         val runner = path()
         if (debugPort != null) {
             commandLine.addParameters("-e", debugPrelude(debugPort, workingDir))
-            // Under the debugger the file is loaded by its absolute path: a
-            // breakpoint is sent as an absolute path too, and a relative chunk
-            // name ("@tests/x.lua") would never match it.
-            val absolute = java.io.File(workingDir, file).canonicalFile
+            // The file keeps its relative name: the chunk is then "@tests/
+            // x.lua", which is what the runner prints in a traceback. The
+            // debugger sends the breakpoints in both forms (absolute and
+            // relative to the working dir), so they still fire.
             commandLine.addParameters(runner)
-            commandLine.addParameter("--file=$absolute")
+            commandLine.addParameter("--file=$file")
             // A case run keeps its pattern under Debug as well: without it
             // the process would run every case of the file and stop in
             // whichever one hits a breakpoint first.

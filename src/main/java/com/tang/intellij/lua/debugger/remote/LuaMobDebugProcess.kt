@@ -123,11 +123,24 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
         // A LuaUnit run loads files by their absolute path: the short
         // variants would also match identically named files of other suites,
         // so a breakpoint would fire in the wrong file.
-        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfiguration) {
+        val profile = session.runProfile
+        if (profile is com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfiguration) {
             file.canonicalPath?.let { path ->
                 warnIfNeverFires(file, sourcePosition.line + 1)
                 sentBreakpoints.incrementAndGet()
                 mobClient?.sendAddBreakpoint(path, sourcePosition.line + 1)
+                // A module loaded with require() from the working directory
+                // keeps the relative chunk name ("tests/test_common_core.lua"):
+                // the absolute key never matches it, and mobdebug refuses the
+                // bare file name while a full path is registered. The path
+                // relative to the run's working dir is the key it compares.
+                val workingDir = profile.workingDirOrDefault()?.let {
+                    java.io.File(it).canonicalPath
+                }
+                if (workingDir != null && path.startsWith(workingDir + "/")) {
+                    val relative = path.substring(workingDir.length + 1)
+                    mobClient?.sendAddBreakpoint(relative, sourcePosition.line + 1)
+                }
             }
             return
         }

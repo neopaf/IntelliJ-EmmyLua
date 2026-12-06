@@ -78,7 +78,13 @@ internal object LuaUnitRestoredRun {
 
         val result = LuaUnitExecutionResult(
             view, handler,
-            arrayOf(console.rerunFailedAction(), LuaUnitDebugFailedAction(configuration, console))
+            arrayOf(
+                // The same toolbar as a live run: the state of a case stays
+                // reachable after a restart.
+                LuaUnitShowStateAction(console),
+                console.rerunFailedAction(),
+                LuaUnitDebugFailedAction(configuration, console)
+            )
         )
         val runManager = RunManager.getInstance(project)
         val settings = runManager.findConfigurationByName(configuration.name)

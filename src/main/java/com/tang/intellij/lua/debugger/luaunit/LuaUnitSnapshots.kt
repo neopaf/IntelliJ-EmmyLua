@@ -95,6 +95,39 @@ class LuaUnitSnapshots(private val project: Project) :
     /** True once the frames list of the tab follows a single click. */
     private var framesHooked = false
 
+    /** The tab listener that watches the state tab being closed by the reader. */
+    private var tabCloseListener: com.intellij.ui.content.ContentManagerListener? = null
+
+    /** True while the session is stopped right after the state is shown. */
+    private var autoStopped = false
+
+    /** The case the window shows now: the toolbar's "Debug This Test" runs it. */
+    @Volatile
+    private var currentFile: String = ""
+    @Volatile
+    private var currentCaseName: String = ""
+
+    /** "Debug This Test" of the state window: the same case, under the real
+     *  debugger, from its beginning. */
+    val debugAction: com.intellij.openapi.actionSystem.AnAction =
+        object : com.intellij.openapi.actionSystem.AnAction(
+            "Debug This Test",
+            "Run the test shown here under the Lua debugger",
+            com.intellij.icons.AllIcons.Actions.StartDebugger
+        ) {
+            override fun getActionUpdateThread() =
+                com.intellij.openapi.actionSystem.ActionUpdateThread.EDT
+
+            override fun update(event: com.intellij.openapi.actionSystem.AnActionEvent) {
+                event.presentation.isEnabled =
+                    currentFile.isNotEmpty() && currentCaseName.isNotEmpty()
+            }
+
+            override fun actionPerformed(event: com.intellij.openapi.actionSystem.AnActionEvent) {
+                debugCurrent()
+            }
+        }
+
     /** Remembers the state of a case; a rerun replaces the previous one. */
     fun put(
         file: String,
@@ -135,6 +168,20 @@ class LuaUnitSnapshots(private val project: Project) :
         snapshot
     }
 
+    /**
+     * Forgets the state of one case: a case that passed in a run no longer
+     * shows the state of its last failure. Other cases keep theirs — a run of
+     * one case must not wipe the states a previous full run left for the tab
+     * that is still open.
+     */
+    fun remove(file: String, caseName: String) {
+        synchronized(lock) {
+            val key = keyOf(file, caseName)
+            state.cases.removeAll { keyOf(it.file, it.caseName) == key }
+            parsed.remove(key)
+        }
+    }
+
     /** The latest run started: its cases replace the previous states whole. */
     fun reset() {
         synchronized(lock) {
@@ -162,6 +209,8 @@ class LuaUnitSnapshots(private val project: Project) :
         log.info("snapshot show: ${snapshot.caseName} frames=${snapshot.frames.size}")
         // A state written by an earlier build may carry no fallback: the
         // case's own name is the answer then.
+        currentFile = entry.file
+        currentCaseName = entry.caseName
         val fallback = entry.fallback.ifEmpty { snapshot.caseName }
         val existing = session
         if (existing != null) {
@@ -214,15 +263,27 @@ class LuaUnitSnapshots(private val project: Project) :
             val descriptor = descriptorOf(session)
             if (descriptor != null) {
                 hookFramesList(descriptor)
+                hideEvaluateField(session)
+                hideThreadsChooser(session)
                 renameTab(descriptor, snapshot.caseName)
                 // The window is about the state only: the empty console the
                 // platform adds to every debug tab is removed, so the one
                 // content left is the frames and variables view.
                 hideConsole(descriptor)
             }
-            val stack = LuaExecutionStack(LuaUnitSnapshotFrames.of(project, snapshot, fallbackName))
+            val caseKey = keyOf(currentFile, currentCaseName)
+            val record = LuaUnitRunIndex.getInstance(project).caseByKey(caseKey)
+            val declaration = record?.let {
+                (it.declarationFile.ifEmpty { it.testFile }) to it.declarationLine
+            }
+            val stack = LuaExecutionStack(
+                LuaUnitSnapshotFrames.of(project, snapshot, fallbackName, declaration)
+            )
             session.positionReached(LuaSuspendContext(stack))
             session.showExecutionPoint()
+            // The Variables panel builds its rows lazily, after the position:
+            // the evaluate field may not exist before this point.
+            hideEvaluateField(session)
             // A reused window may be behind another tab or hidden: the click
             // brings it to the front, as a click on the case of a live
             // debugger does.
@@ -231,6 +292,11 @@ class LuaUnitSnapshots(private val project: Project) :
                     com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance(),
                     descriptor
                 )
+                // The platform titles the window with the executor's name on
+                // every activation: the state's own title goes last.
+                renameFramesContent(descriptor)
+                watchTabClose(descriptor)
+                stripRunActionsOfWindow(descriptor)
             }
             // The tab of a session that has just been created is laid out
             // later in the same EDT queue: the view is selected once more on
@@ -241,6 +307,11 @@ class LuaUnitSnapshots(private val project: Project) :
                 com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
                     if (!project.isDisposed) {
                         com.intellij.xdebugger.impl.ui.XDebugSessionTab.showFramesView(impl)
+                        hideEvaluateField(session)
+                        descriptor?.let {
+                            renameFramesContent(it)
+                            stripRunActionsOfWindow(it)
+                        }
                     }
                 }
             }
@@ -287,7 +358,6 @@ class LuaUnitSnapshots(private val project: Project) :
             return
         }
         val list = findFramesList(descriptor.component)
-        log.info("snapshot frames list: ${list?.javaClass?.name ?: "not found"}")
         if (list == null) {
             return
         }
@@ -320,6 +390,187 @@ class LuaUnitSnapshots(private val project: Project) :
         return null
     }
 
+    /**
+     * Removes the "Evaluate expression / add a watch" row of the Variables
+     * panel: a captured state has no process, so there is nothing to evaluate.
+     *
+     * <p>The row belongs to the watches view of the session (it is created
+     * with that panel, not with the tab component), and looking for it in the
+     * tab component found nothing. A live debug session keeps its row — this
+     * window only.
+     */
+    private fun hideEvaluateField(session: XDebugSession) {
+        val impl = session as? XDebugSessionImpl ?: return
+        val tab = runCatching { impl.sessionTab }.getOrNull() ?: return
+        // The field is a private component of the watches view: it is not a
+        // part of the tree the tab exposes, so a walk over the components
+        // never reached it.
+        val watches = runCatching { tab.watchesView }.getOrNull()
+        // The field is the combo object, not a Swing component: the thing to
+        // hide is the component of its editor base.
+        val raw = watches?.let { fieldOf(it, "myEvaluateComboBox") }
+        val combo = (raw as? com.intellij.xdebugger.impl.ui.XDebuggerEditorBase)?.component
+        if (combo != null) {
+            hideRow(combo)
+        }
+    }
+
+    /**
+     * Hides the thread chooser above the frames: a captured state has one
+     * stack and one thread, and the combo only repeats that over the list.
+     */
+    private fun hideThreadsChooser(session: XDebugSession) {
+        val impl = session as? XDebugSessionImpl ?: return
+        val tab = runCatching { impl.sessionTab }.getOrNull() ?: return
+        val frames = runCatching { tab.framesView }.getOrNull() ?: return
+        val panel = fieldOf(frames, "myThreadsPanel") as? java.awt.Component ?: return
+        panel.isVisible = false
+        (panel.parent as? java.awt.Container)?.let {
+            it.revalidate()
+            it.repaint()
+        }
+    }
+
+    /** A private field of [instance] by name, searched up its class hierarchy. */
+    private fun fieldOf(instance: Any, name: String): Any? {
+        var type: Class<*>? = instance.javaClass
+        while (type != null) {
+            try {
+                val field = type.getDeclaredField(name)
+                field.isAccessible = true
+                return field.get(instance)
+            } catch (_: NoSuchFieldException) {
+                type = type.superclass
+            } catch (_: Throwable) {
+                return null
+            }
+        }
+        return null
+    }
+
+    /** Hides [combo] and the row it sits alone in. */
+    private fun hideRow(combo: java.awt.Component) {
+        combo.isVisible = false
+        var parent = combo.parent
+        while (parent is java.awt.Container && parent.componentCount == 1) {
+            parent.isVisible = false
+            parent = parent.parent
+        }
+        (parent as? java.awt.Container)?.revalidate()
+        (parent as? java.awt.Component)?.repaint()
+    }
+
+    /**
+     * The reader closes the tab: the run that produced the state comes to the
+     * front. The Debug window keeps its own title.
+     */
+    private fun watchTabClose(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
+        if (tabCloseListener != null) {
+            return
+        }
+        val toolWindow = com.intellij.execution.ui.RunContentManager.getInstance(project)
+            .getToolWindowByDescriptor(descriptor) ?: return
+        val manager = toolWindow.contentManager
+        val listener = object : com.intellij.ui.content.ContentManagerListener {
+            override fun contentRemoved(event: com.intellij.ui.content.ContentManagerEvent) {
+                if (event.content.component === descriptor.component) {
+                    manager.removeContentManagerListener(this)
+                    tabCloseListener = null
+                    goToRunWindow()
+                }
+            }
+        }
+        tabCloseListener = listener
+        manager.addContentManagerListener(listener)
+    }
+
+    /**
+     * The inner tab of the window says what it shows: a captured state has a
+     * stack of frames and the variables of the shown frame, no threads.
+     */
+    private fun renameFramesContent(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
+        val layout = descriptor.runnerLayoutUi ?: return
+        var found = false
+        for (content in layout.contentManager.contents) {
+            if (findFramesList(content.component) == null) {
+                continue
+            }
+            found = true
+            content.tabName = FRAMES_CONTENT_NAME
+            content.displayName = FRAMES_CONTENT_NAME
+            // The tab of the grid keeps its own name (the default of the
+            // layout, "Threads & Variables"): it is what the tab paints.
+            val tab = tabOf(layout, content)
+            if (tab == null) {
+                continue
+            }
+            runCatching { layout.defaults.initTabDefaults(tab.defaultIndex, FRAMES_CONTENT_NAME, null) }
+            // The tab itself keeps its own text: the name of the grid's
+            // default is what paints it until the tab is laid out again.
+            runCatching {
+                val tabs = (fieldOf(layout, "myContentUI")
+                    as? com.intellij.execution.ui.layout.impl.RunnerContentUi)?.tabs
+                for (info in tabs?.tabs.orEmpty()) {
+                    if (info.`object` === tab) {
+                        info.setText(FRAMES_CONTENT_NAME)
+                    }
+                }
+            }
+
+        }
+        if (!found) {
+            return
+        }
+    }
+
+    /** The tab of the grid that holds [content]. */
+    private fun tabOf(
+        layout: com.intellij.execution.ui.RunnerLayoutUi,
+        content: com.intellij.ui.content.Content
+    ): com.intellij.execution.ui.layout.impl.TabImpl? {
+        val ui = layout as? com.intellij.execution.ui.layout.impl.RunnerLayoutUiImpl ?: return null
+        return runCatching {
+            (fieldOf(ui, "myContentUI") as? com.intellij.execution.ui.layout.impl.RunnerContentUi)
+                ?.getStateFor(content)?.tab as? com.intellij.execution.ui.layout.impl.TabImpl
+        }.getOrNull()
+    }
+
+    /**
+     * Removes "Stop" (and the rerun actions) from the toolbars of the state
+     * window: the state is not a process, there is nothing to stop.
+     */
+    private fun stripRunActionsOfWindow(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
+        val toolWindow = com.intellij.execution.ui.RunContentManager.getInstance(project)
+            .getToolWindowByDescriptor(descriptor)
+        stripRunActions(toolWindow?.component ?: descriptor.component)
+    }
+
+    private fun stripRunActions(component: java.awt.Component?) {
+        if (component is com.intellij.openapi.actionSystem.ActionToolbar) {
+            removeRunActions(component.actionGroup)
+            component.updateActionsImmediately()
+        }
+        if (component is java.awt.Container) {
+            for (child in component.components) {
+                stripRunActions(child)
+            }
+        }
+    }
+
+    private fun removeRunActions(group: com.intellij.openapi.actionSystem.ActionGroup) {
+        if (group !is com.intellij.openapi.actionSystem.DefaultActionGroup) {
+            return
+        }
+        val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
+        for (child in group.childActionsOrStubs.toList()) {
+            if (manager.getId(child) in RUN_ACTIONS) {
+                group.remove(child)
+            } else if (child is com.intellij.openapi.actionSystem.ActionGroup) {
+                removeRunActions(child)
+            }
+        }
+    }
+
     /** Removes the console content of the debug tab: no process, no log. */
     private fun hideConsole(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
         val layout = descriptor.runnerLayoutUi ?: return
@@ -329,12 +580,188 @@ class LuaUnitSnapshots(private val project: Project) :
         layout.removeContent(content, true)
     }
 
-    /** The session of [process] is gone: the next click opens a new one. */
+    /**
+     * Runs the case the window shows under the debugger: a copy of the last
+     * LuaUnit run's configuration with this one case, started by the Debug
+     * runner (the mobdebug session of a LuaUnit run).
+     */
+    private fun debugCurrent() {
+        val file = currentFile
+        val caseName = currentCaseName
+        if (file.isEmpty() || caseName.isEmpty()) {
+            return
+        }
+        val runManager = com.intellij.execution.RunManager.getInstance(project)
+        val lastName = LuaUnitRunIndex.getInstance(project).lastConfigurationName()
+        val configuration = (if (lastName.isNotEmpty()) {
+            runManager.findConfigurationByName(lastName)?.configuration
+        } else {
+            null
+        }) as? LuaUnitRunConfiguration
+            ?: runManager.allSettings.asSequence()
+                .mapNotNull { it.configuration as? LuaUnitRunConfiguration }
+                .firstOrNull()
+        if (configuration == null) {
+            com.intellij.notification.Notifications.Bus.notify(
+                com.intellij.notification.Notification(
+                    SESSION_NAME,
+                    SESSION_NAME,
+                    "There is no LuaUnit run configuration to debug this test with",
+                    com.intellij.notification.NotificationType.WARNING
+                ),
+                project
+            )
+            return
+        }
+        ensureBreakpointAtFailure()
+        // The post-mortem tab of this case is replaced by the live run of the
+        // same case: two tabs of one test would only be confusing, and the
+        // live one answers every question the dead one can.
+        closeWindow()
+        val copy = configuration.withFailedCases(
+            mapOf(java.nio.file.Path.of(file) to listOf(caseName))
+        )
+        // The tab of the live run is named after the case it runs: the copy
+        // of the run-all configuration kept "All tests", which reads as if the
+        // whole suite was about to start.
+        copy.name = caseName
+        val factory = LuaUnitConfigurationType.getInstance().configurationFactories.first()
+        val settings = runManager.createConfiguration(copy, factory)
+            .also { it.isTemporary = true }
+        com.intellij.execution.ProgramRunnerUtil.executeConfiguration(
+            settings,
+            com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance()
+        )
+    }
+
+    /**
+     * Puts a line breakpoint on the line the case failed on, unless it is
+     * already there: "Debug This Test" is asked for while the failure is in
+     * front of the reader, and a run that never stops would only replay it.
+     */
+    private fun ensureBreakpointAtFailure() {
+        val key = keyOf(currentFile, currentCaseName)
+        val entry = entryOf(key) ?: return
+        val record = LuaUnitRunIndex.getInstance(project).caseByKey(key)
+        var file = record?.errorFile.orEmpty()
+        var line = record?.errorLine ?: 0
+        if (file.isEmpty() || line <= 0) {
+            // The state itself knows the innermost frame of the failure.
+            val frame = snapshotOf(key, entry)?.frames?.firstOrNull() ?: return
+            file = frame.file
+            line = frame.line
+        }
+        if (file.isEmpty() || line <= 0) {
+            log.info("debug test: no failure position")
+            return
+        }
+        val virtualFile = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
+            .findFileByPath(file)
+        if (virtualFile == null) {
+            log.info("debug test: failure file not found: $file")
+            return
+        }
+        val zeroBased = (line - 1).coerceAtLeast(0)
+        val manager = XDebuggerManager.getInstance(project).breakpointManager
+        val existing = manager.allBreakpoints
+            .filterIsInstance<com.intellij.xdebugger.breakpoints.XLineBreakpoint<*>>()
+            .firstOrNull { it.fileUrl == virtualFile.url && it.line == zeroBased }
+        if (existing != null) {
+            if (!existing.isEnabled) {
+                existing.isEnabled = true
+            }
+            log.info("debug test: breakpoint already at $file:$line")
+            return
+        }
+        val type = com.intellij.xdebugger.XDebuggerUtil.getInstance()
+            .findBreakpointType(com.tang.intellij.lua.debugger.LuaLineBreakpointType::class.java)
+        if (type == null) {
+            log.info("debug test: no lua line breakpoint type")
+            return
+        }
+        manager.addLineBreakpoint(type, virtualFile.url, zeroBased, null)
+        log.info("debug test: breakpoint added at $file:$line")
+    }
+
+    /**
+     * Closes the state window right away: a new run is about to start, and a
+     * tab of a state that is no longer the last fail would only confuse.
+     */
+    fun closeWindow() {
+        autoStopped = false
+        val current = session
+        val tab = descriptor
+        session = null
+        descriptor = null
+        framesHooked = false
+        currentFile = ""
+        currentCaseName = ""
+        if (current != null) {
+            runCatching { current.stop() }
+        }
+        if (tab != null) {
+            closeDescriptor(tab)
+        }
+    }
+
+    /** Removes the tab of [descriptor] from its run tool window, if it is still there. */
+    private fun closeDescriptor(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
+        if (!com.intellij.openapi.application.ApplicationManager.getApplication().isDispatchThread) {
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed) closeDescriptor(descriptor)
+            }
+            return
+        }
+        runCatching {
+            com.intellij.execution.ui.RunContentManager.getInstance(project).removeRunContent(
+                com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance(),
+                descriptor
+            )
+        }
+        val toolWindow = com.intellij.execution.ui.RunContentManager.getInstance(project)
+            .getToolWindowByDescriptor(descriptor) ?: return
+        val content = toolWindow.contentManager.contents
+            .firstOrNull { it.component === descriptor.component } ?: return
+        toolWindow.contentManager.removeContent(content, true)
+    }
+
+    /**
+     * The session of [process] is gone — "Stop" of the window or a closed tab:
+     * the tab goes away with it, and the next click opens a new one.
+     */
     private fun forget(process: LuaUnitSnapshotProcess) {
         if (session?.debugProcess === process) {
             session = null
-            descriptor = null
             framesHooked = false
+            if (autoStopped) {
+                // The tab stays: the state is shown as an already stopped
+                // session, and the reader closes it when done.
+                autoStopped = false
+            } else {
+                val tab = descriptor
+                descriptor = null
+                if (tab != null) {
+                    closeDescriptor(tab)
+                }
+                goToRunWindow()
+            }
+        }
+    }
+
+    /** The window is gone: the run that produced the state comes to the front. */
+    private fun goToRunWindow() {
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed) {
+                return@invokeLater
+            }
+            val toolWindow = com.intellij.openapi.wm.ToolWindowManager.getInstance(project)
+                .getToolWindow(
+                    com.intellij.execution.executors.DefaultRunExecutor
+                        .getRunExecutorInstance().toolWindowId
+                ) ?: return@invokeLater
+            if (toolWindow.contentManager.contentCount > 0) {
+                toolWindow.activate(null)
+            }
         }
     }
 
@@ -343,6 +770,8 @@ class LuaUnitSnapshots(private val project: Project) :
         session = null
         descriptor = null
         framesHooked = false
+        currentFile = ""
+        currentCaseName = ""
         com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
             runCatching { current.stop() }
         }
@@ -384,6 +813,14 @@ class LuaUnitSnapshots(private val project: Project) :
 
     companion object {
         private const val SESSION_NAME = "LuaUnit: state at failure"
+
+        /** The name of the frames tab of the state window. */
+        private const val FRAMES_CONTENT_NAME = "Stack & Variables"
+
+
+
+        /** The run actions a captured state cannot serve. */
+        private val RUN_ACTIONS = setOf("Stop", "Rerun", "Restart")
 
         /** What all the states of a run may take in the workspace file. */
         private const val MAX_BYTES = 8L * 1024 * 1024
