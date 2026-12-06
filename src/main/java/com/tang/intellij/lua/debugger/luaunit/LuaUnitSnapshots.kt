@@ -233,7 +233,7 @@ class LuaUnitSnapshots(private val project: Project) :
         if (!hasFailure) {
             return
         }
-        val printer = ConsolePrinter(view)
+        val printer = ConsolePrinter(view, diffLink())
         if (log.isComparison) {
             // The same state the run's node carries: the same link, the same
             // blank line after it, the same newline in front of the trace.
@@ -254,10 +254,27 @@ class LuaUnitSnapshots(private val project: Project) :
         }
     }
 
+    /**
+     * Opens the diff of the failure of the case the window shows: the same
+     * opener the run's editor integrations use — the fixture's file as the
+     * Expected side, the actual value rendered like the fixture.
+     */
+    private fun diffLink(): com.intellij.execution.filters.HyperlinkInfo =
+        object : com.intellij.execution.filters.HyperlinkInfo {
+            override fun navigate(project: com.intellij.openapi.project.Project) {
+                val record = LuaUnitRunIndex.getInstance(project)
+                    .caseByKey(keyOf(currentFile, currentCaseName)) ?: return
+                LuaUnitFailureInlayHints.showFailureDetails(project, record)
+            }
+        }
+
     /** The [com.intellij.execution.testframework.Printer] over the state
-     *  window's console: everything the platform's failure states print. */
+     *  window's console: everything the platform's failure states print.
+     *  The diff link the platform's state prints is replaced by [diffLink] —
+     *  one opener everywhere, the same as the tree and the inlay use. */
     private class ConsolePrinter(
-        private val view: com.intellij.execution.impl.ConsoleViewImpl
+        private val view: com.intellij.execution.impl.ConsoleViewImpl,
+        private val diffLink: com.intellij.execution.filters.HyperlinkInfo?
     ) : com.intellij.execution.testframework.Printer {
         override fun print(
             text: String,
@@ -270,7 +287,11 @@ class LuaUnitSnapshots(private val project: Project) :
             text: String,
             info: com.intellij.execution.filters.HyperlinkInfo
         ) {
-            view.printHyperlink(text, info)
+            if (diffLink != null && text.contains("difference", ignoreCase = true)) {
+                view.printHyperlink(text, diffLink)
+            } else {
+                view.printHyperlink(text, info)
+            }
         }
 
         override fun printWithAnsiColoring(text: String, key: com.intellij.openapi.util.Key<*>) {
@@ -527,7 +548,7 @@ class LuaUnitSnapshots(private val project: Project) :
                 hookFramesList(descriptor)
                 hideEvaluateField(session)
                 hideThreadsChooser(session)
-                renameTab(descriptor, snapshot.caseName)
+                renameTab(descriptor, tabTitleOf(snapshot.caseName))
             }
             val caseKey = keyOf(currentFile, currentCaseName)
             val record = LuaUnitRunIndex.getInstance(project).caseByKey(caseKey)
@@ -589,6 +610,20 @@ class LuaUnitSnapshots(private val project: Project) :
         runCatching { session.runContentDescriptor }.getOrNull()
             ?.takeIf { found -> all.any { it === found } }?.let { return it }
         return all.firstOrNull { it.displayName == session.sessionName }
+    }
+
+    /**
+     * The title of the state tab: the case's name first, then the groups it
+     * is nested in, outward — `CCC < BBB < AAA`. The case's name alone when
+     * the tree of the run is not around.
+     */
+    private fun tabTitleOf(caseName: String): String {
+        if (caseName.isEmpty()) {
+            return caseName
+        }
+        val console = LuaUnitTestConsole.consoleForProject(project) ?: return caseName
+        val path = runCatching { console.casePathText(caseName) }.getOrNull()
+        return path ?: caseName
     }
 
     private fun renameTab(descriptor: com.intellij.execution.ui.RunContentDescriptor, caseName: String) {
