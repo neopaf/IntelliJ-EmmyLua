@@ -106,6 +106,14 @@ class LuaUnitTestConsole(
     private val caseNodes = ConcurrentHashMap<String, SMTestProxy>()
 
     /**
+     * The reverse of [caseNodes]: a double click on a tree node asks for the
+     * state captured for the case of that node.
+     */
+    private val caseKeys = java.util.Collections.synchronizedMap(
+        java.util.IdentityHashMap<SMTestProxy, String>()
+    )
+
+    /**
      * The tree text of a case: its own name and the description the tree shows
      * grey to the right of it. The proxy keeps the name WITH the description in
      * parentheses — the tests tree's speed search matches that text — while the
@@ -362,7 +370,20 @@ class LuaUnitTestConsole(
                     null
                 )
             )
+        val showStateAction = LuaUnitShowStateAction()
+        val selectKey = javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F4, 0)
         for (tree in testTrees) {
+            CONSOLES_BY_TREE[tree] = java.lang.ref.WeakReference(this)
+            installSnapshotClick(tree)
+            installClickNavigation(tree)
+            // The key is bound to the tree as well: the platform's own
+            // "Jump to Source" owns F4 globally, and only a component-level
+            // binding wins over it while the tree has the focus. The action
+            // itself carries the key in plugin.xml, so the menu prints it.
+            showStateAction.registerCustomShortcutSet(
+                com.intellij.openapi.actionSystem.CustomShortcutSet(selectKey),
+                tree
+            )
             tree.transferHandler = object : javax.swing.TransferHandler() {
                 override fun createTransferable(component: javax.swing.JComponent): java.awt.datatransfer.Transferable? {
                     val paths = tree.selectionPaths ?: return null
@@ -386,6 +407,14 @@ class LuaUnitTestConsole(
             copyAction.registerCustomShortcutSet(copyKeys, tree)
         }
         return consoleView
+    }
+
+    /** The run index key of the case behind [proxy], if the tree shows one. */
+    fun keyOfProxy(proxy: SMTestProxy): String? = caseKeys[proxy]
+
+    /** Opens the captured state of the case behind [proxy]. */
+    fun showState(proxy: SMTestProxy) {
+        caseKeys[proxy]?.let { LuaUnitSnapshots.getInstance(configuration.project).show(it) }
     }
 
     /**
@@ -422,6 +451,146 @@ class LuaUnitTestConsole(
         suiteNodePaths[proxy]?.let { return it }
         val shown = proxy.presentableName
         return if (proxy.isLeaf) shown else shown.replace(Regex("""\s+\([^)]*\)$"""), "")
+    }
+
+    /**
+     * Double click on a case opens the state captured for it at the moment of
+     * the failure. The platform opens the case's source on the same event;
+     * this listener only adds the state and never consumes the event.
+     *
+     * <p>A case with no snapshot (a green one, or a failure outside the body,
+     * where the runner's error handler never ran) simply has nothing to show.
+     */
+    private fun installSnapshotClick(
+        tree: com.intellij.execution.testframework.sm.runner.ui.SMTRunnerTestTreeView
+    ) {
+        tree.addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mouseClicked(event: java.awt.event.MouseEvent) {
+                if (event.button != java.awt.event.MouseEvent.BUTTON1 || event.clickCount != 2) {
+                    return
+                }
+                val path = tree.getPathForLocation(event.x, event.y) ?: return
+                val proxy = tree.getSelectedTest(path) ?: return
+                val key = caseKeys[proxy]
+                com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+                    "snapshot click: proxy=${proxy.javaClass.simpleName} known=${key != null} " +
+                        "states=${caseKeys.size}"
+                )
+                if (key == null) {
+                    return
+                }
+                LuaUnitSnapshots.getInstance(configuration.project).show(key)
+            }
+        })
+    }
+
+    /**
+     * A single click (or an arrow key) on a case opens its declaration — the
+     * line the case is declared on, the place the platform's double click used
+     * to land. A double click goes on to the captured state.
+     *
+     * <p>The navigation listens to the mouse and the keyboard, not to the
+     * selection: the selection is also moved by the editor (a caret on a
+     * failure line selects its case), and a listener on it would chase its own
+     * tail — one click, then another case selected by the caret, then the
+     * declaration of that case.
+     */
+    private fun installClickNavigation(
+        tree: com.intellij.execution.testframework.sm.runner.ui.SMTRunnerTestTreeView
+    ) {
+        tree.addMouseListener(object : java.awt.event.MouseAdapter() {
+            override fun mousePressed(event: java.awt.event.MouseEvent) {
+                if (event.button != java.awt.event.MouseEvent.BUTTON1) {
+                    return
+                }
+                val path = tree.getPathForLocation(event.x, event.y) ?: return
+                val proxy = tree.getSelectedTest(path) ?: return
+                caseKeys[proxy]?.let(::openAtFailure)
+            }
+        })
+        tree.addKeyListener(object : java.awt.event.KeyAdapter() {
+            override fun keyReleased(event: java.awt.event.KeyEvent) {
+                if (event.keyCode !in NAVIGATION_KEYS) {
+                    return
+                }
+                val proxy = tree.selectedTest ?: return
+                caseKeys[proxy]?.let(::openAtFailure)
+            }
+        })
+    }
+
+    /**
+     * Where a click on [key] opens the editor — the same place the platform's
+     * double click went to before the state window took the double click:
+     *
+     * <ul>
+     *   <li>a generated case whose message names a field of its row opens that
+     *       field (`CCR_5G: CCA_INIT_2001` is the metrics line, not the row's
+     *       `id`);</li>
+     *   <li>every other case opens the line that threw, when it is known — a
+     *       failure without a named field is not attributed to the row's
+     *       header;</li>
+     *   <li>a case whose failure was on its own declaration line, or that has
+     *       no failure line, opens the declaration.</li>
+     * </ul>
+     */
+    private fun openAtFailure(key: String) {
+        val project = configuration.project
+        val case = LuaUnitRunIndex.getInstance(project).caseByKey(key) ?: return
+        val declarationFile = case.declarationFile.ifEmpty { case.testFile }
+        val declarationLine = case.declarationLine
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed) {
+                return@invokeLater
+            }
+            if (case.generated && declarationLine > 0) {
+                val field = namedFieldLine(project, declarationFile, declarationLine, case.message)
+                if (field > 0) {
+                    open(project, declarationFile, field)
+                    return@invokeLater
+                }
+            }
+            val errorLine = case.errorLine
+            if (case.errorFile.isNotEmpty() && errorLine > 0 &&
+                !(case.errorFile == declarationFile && errorLine == declarationLine)
+            ) {
+                open(project, case.errorFile, errorLine)
+                return@invokeLater
+            }
+            open(project, declarationFile, declarationLine)
+        }
+    }
+
+    /** Opens [file]:[line] without taking the focus from the tree. */
+    private fun open(project: Project, file: String, line: Int) {
+        if (file.isEmpty() || line <= 0) {
+            return
+        }
+        val virtualFile = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
+            .findFileByPath(file)
+        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+            "select: $file:$line found=${virtualFile != null}"
+        )
+        if (virtualFile == null) {
+            return
+        }
+        LuaUnitNavigation.open(project, virtualFile, line, false)
+    }
+
+    /** The line of the field a generated case's message names, or 0. */
+    private fun namedFieldLine(
+        project: Project,
+        file: String,
+        line: Int,
+        message: String
+    ): Int = com.intellij.openapi.application.ReadAction.compute<Int, RuntimeException> {
+        val virtualFile = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
+            .findFileByPath(file) ?: return@compute 0
+        val psi = com.intellij.psi.PsiManager.getInstance(project).findFile(virtualFile)
+            ?: return@compute 0
+        val document = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance()
+            .getDocument(virtualFile) ?: return@compute 0
+        LuaUnitDataRows.namedFieldLine(psi, document, line, message)
     }
 
     /** Every tests tree of the view, anywhere among its components. */
@@ -946,6 +1115,10 @@ class LuaUnitTestConsole(
             }
             node.setFinished()
             finishedCases.add(node)
+            // The restored node answers a double-click the same way a live one
+            // does: the state of its case is looked up by the run index key.
+            caseNodes[stored.key()] = node
+            caseKeys[node] = stored.key()
             refreshCountsUp(node)
         }
         // The groups of a live run are closed by their suites' events; nothing
@@ -1177,6 +1350,40 @@ class LuaUnitTestConsole(
         refreshCountsUp(node)
     }
 
+    /**
+     * The state of a case at the moment it failed, as the runner serialized
+     * it. The state is parsed here, on the suite's reader thread, and kept by
+     * the project: the case node and its debug window may outlive this console.
+     */
+    fun onSnapshot(suite: LuaUnitSuite, name: String, json: String) {
+        val snapshot = LuaUnitSnapshot.parse(
+            json,
+            configuration.workingDirOrDefault() ?: configuration.project.basePath
+        )
+        if (snapshot == null) {
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
+                .info("snapshot of $name is not readable (${json.length} chars)")
+            return
+        }
+        val testFile = LuaUnitRunIndex.canonical(absolutePathOf(suite.file))
+        // What the innermost frame is called when the runner cannot name it:
+        // a generated case is known by its data row, a declared one by its
+        // method name.
+        val known = suite.cases.firstOrNull { it.name == name || it.displayName == name }
+        val fallback = if (known?.generated == true) known.displayName else name.substringAfterLast('.')
+        LuaUnitSnapshots.getInstance(configuration.project).put(
+            testFile,
+            name,
+            fallback,
+            configuration.workingDirOrDefault() ?: configuration.project.basePath,
+            json
+        )
+        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+            "snapshot of $name: frames=${snapshot.frames.size} globals=${snapshot.globals.size} " +
+                "truncated=${snapshot.truncated} first=${snapshot.frames.firstOrNull()?.file}"
+        )
+    }
+
     fun onCaseStarted(suite: LuaUnitSuite, name: String) {
         // Captured at the event, not at the replay: a deferred start must not
         // zero the case's duration.
@@ -1365,8 +1572,9 @@ class LuaUnitTestConsole(
         // run keeps the records of the cases it did not touch.
         val record = rememberCaseResult(suite, name, failure, caseFixtures, fixturePath)
         // The very node the tree shows for this case: the editor selects it
-        // when the reader chooses the case by the caret or a stack step.
+        // when the reader chooses the case by the caret.
         caseNodes[record.key()] = node
+        caseKeys[node] = record.key()
         // The caret may have chosen this case before the run reported it (the
         // reader opened the failure line while the suite was still going): the
         // node appears already selected.
@@ -1772,7 +1980,8 @@ class LuaUnitTestConsole(
             // The run's first portion (or the whole run, when it was short
             // enough to have none) takes the number: the cases published
             // while it went keep it.
-            LuaUnitRunIndex.getInstance(project).publish(results, newRun = !progressPublished)
+            val newRun = !progressPublished
+            LuaUnitRunIndex.getInstance(project).publish(results, newRun = newRun)
             progressPublished = true
             log.info("publish: ${results.size} results")
             // The code vision, the inlay hints and the fixture panels are
@@ -1985,11 +2194,19 @@ class LuaUnitTestConsole(
     companion object {
         /**
          * The console of the last run of a project: the editor's choice of the
-         * case (the caret on a line of one failure, a stack step) selects its
+         * case (the caret on a line of one failure) selects its
          * node in that console's tree.
          */
         private val CONSOLES =
             java.util.concurrent.ConcurrentHashMap<Project, java.lang.ref.WeakReference<LuaUnitTestConsole>>()
+
+        /** The console that owns a tree: the context menu and F4 come from it. */
+        private val CONSOLES_BY_TREE = java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<javax.swing.JTree, java.lang.ref.WeakReference<LuaUnitTestConsole>>()
+        )
+
+        /** The console of [tree], when the tree belongs to a LuaUnit run. */
+        fun consoleFor(tree: javax.swing.JTree): LuaUnitTestConsole? = CONSOLES_BY_TREE[tree]?.get()
 
         /**
          * Selects the tree node of the case behind [key] in the project's last
@@ -2001,6 +2218,16 @@ class LuaUnitTestConsole(
             val console = CONSOLES[project]?.get() ?: return
             console.selectCaseInTree(key)
         }
+
+        /** The keys that move the selection in the tree and, with it, the editor. */
+        private val NAVIGATION_KEYS = setOf(
+            java.awt.event.KeyEvent.VK_UP,
+            java.awt.event.KeyEvent.VK_DOWN,
+            java.awt.event.KeyEvent.VK_HOME,
+            java.awt.event.KeyEvent.VK_END,
+            java.awt.event.KeyEvent.VK_PAGE_UP,
+            java.awt.event.KeyEvent.VK_PAGE_DOWN
+        )
 
         /** How many frames of a failure a run keeps for the call-stack marks. */
         private const val MAX_STACK_FRAMES = 50

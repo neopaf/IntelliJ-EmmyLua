@@ -96,7 +96,7 @@ object LuaUnitHighlights {
     }
 
     /**
-     * Repaints the marks that read the run index only — the gutter arrows and
+     * Repaints the marks that read the run index only — the status icons and
      * the inlay hints — without touching the project view and the structure
      * views: a jump chosen in the tests tree changes no result.
      */

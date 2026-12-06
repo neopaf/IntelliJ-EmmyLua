@@ -34,7 +34,7 @@ import com.intellij.psi.PsiManager
  *
  * <p>The selection drives everything the plugin says about a failure: the hint
  * shows the case's own text and its name, `Related Symbol` goes to it at once,
- * the call-stack steps are offered, and the tests tree shows the case selected.
+ * the tests tree shows the case selected.
  * A line where several cases failed stays without a choice — the reader has
  * not said which of them they mean.
  *
@@ -88,7 +88,7 @@ internal object LuaUnitCaretSelection {
     /**
      * Selects the case of the caret's line when that line belongs to a single
      * failure. The choice is remembered by the run index, so the hint, the
-     * Related Symbol list and the stack steps agree on it.
+     * Related Symbol list agrees on it.
      */
     private fun select(editor: Editor) {
         val project = editor.project ?: return

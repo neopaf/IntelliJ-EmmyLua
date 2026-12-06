@@ -62,6 +62,13 @@ object LuaStackFrameFilter {
     }
 
     private fun isServiceFrame(frame: XStackFrame): Boolean {
+        if (frame is EmmyDebugStackFrame && frame.process == null) {
+            // A captured state: its frames were already filtered by the
+            // runner, and resolving their files here would hit the file index
+            // on the EDT (the frame is built on a click, not inside a read
+            // action). There is nothing of the plugin's own to hide either.
+            return false
+        }
         val position = frame.sourcePosition
         if (position != null && position.file.name in SERVICE_FILES) {
             return true

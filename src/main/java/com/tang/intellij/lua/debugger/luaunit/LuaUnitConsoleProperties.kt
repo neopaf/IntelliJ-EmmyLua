@@ -97,9 +97,9 @@ class LuaUnitConsoleProperties(
             val name = java.io.File(candidate.testFile).name
             name.isNotEmpty() && stackTrace.contains(name)
         } ?: candidates.firstOrNull() ?: return null
-        // The case the user just opened from the tree owns the gutter arrows:
-        // the stack of one case is asked for, not every failed stack of the run.
-        // The marks are repainted only when the choice really changed.
+        // The case the user just opened from the tree is the chosen one: the
+        // marks of one case are shown, not the marks of every failed case of
+        // the run. They are repainted only when the choice really changed.
         if (index.setActiveCase(case.testFile, case.caseName)) {
             LuaUnitHighlights.refreshMarks(project, "active test ${case.displayName}")
         }

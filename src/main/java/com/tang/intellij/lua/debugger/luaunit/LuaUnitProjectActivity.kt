@@ -22,9 +22,9 @@ class LuaUnitProjectActivity : ProjectActivity {
         // for the tests) are taken over at the actions' level, once, whether
         // the project has a manifest or not.
         LuaUnitFailureShortcuts.install()
-        // The caret on a line of one failure selects that test: the hint, the
-        // Related Symbol list and the stack steps then speak about it, and the
-        // tests tree shows its node selected.
+        // The caret on a line of one failure selects that test: the hint and
+        // the Related Symbol list then speak about it, and the tests tree
+        // shows its node selected.
         LuaUnitCaretSelection.install(project)
         // The tab of the last run is rebuilt when the user opens the Run (or
         // Debug) tool window: the platform does not restore run tabs, and the

@@ -84,6 +84,12 @@ class LuaUnitRunState(
         val project = configuration.project
         FileDocumentManager.getInstance().saveAllDocuments()
 
+        // A new run replaces the captured states of the previous one whole: a
+        // case that fails again gets a new snapshot, a case that passes would
+        // otherwise keep showing the state of its last failure. A restored tab
+        // does not go through prepare, so it keeps its states.
+        LuaUnitSnapshots.getInstance(project).reset()
+
         // No modal progress dialog: the discovery is quick and the suites'
         // processes make the real progress visible in the console tree.
         val tree = LuaUnitDiscovery(configuration).discover()

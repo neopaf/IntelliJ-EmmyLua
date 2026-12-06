@@ -69,10 +69,6 @@ object LuaUnitFailureShortcuts {
     /** The id of the platform's "Related Symbol" action. */
     private const val RELATED_ACTION = "GotoRelated"
 
-    /** The ids of the two stack steps, as declared in plugin.xml. */
-    private const val STACK_UP_ACTION = "LuaUnit.StackUp"
-    private const val STACK_DOWN_ACTION = "LuaUnit.StackDown"
-
     @Volatile
     private var installed = false
 
@@ -142,9 +138,7 @@ object LuaUnitFailureShortcuts {
         val platform = listOf(
             IdeActions.ACTION_GOTO_DECLARATION,
             IdeActions.ACTION_SHOW_DIFF_COMMON,
-            RELATED_ACTION,
-            STACK_UP_ACTION,
-            STACK_DOWN_ACTION
+            RELATED_ACTION
         ).flatMap { KeymapUtil.getActiveKeymapShortcuts(it).shortcuts.toList() }
 
         fun sync(intentions: List<Class<*>>, actionId: String) {
@@ -174,10 +168,6 @@ object LuaUnitFailureShortcuts {
         // shortcuts are copied: a mouse one would run the intention on a
         // Command-click.
         sync(listOf(LuaUnitShowRelatedSymbolIntention::class.java), RELATED_ACTION)
-        // The two stack steps: their keys are the plugin's own actions, and
-        // the Alt+Enter entries print them the same way.
-        sync(listOf(LuaUnitGoUpStackIntention::class.java), STACK_UP_ACTION)
-        sync(listOf(LuaUnitGoDownStackIntention::class.java), STACK_DOWN_ACTION)
     }
 
     private fun wrap(

@@ -178,16 +178,6 @@
             <category>Lua</category>
             <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffIntention</className>
         </intentionAction>
-        <intentionAction>
-            <language>Lua</language>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitGoUpStackIntention</className>
-        </intentionAction>
-        <intentionAction>
-            <language>Lua</language>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitGoDownStackIntention</className>
-        </intentionAction>
         <!-- The line's tests and fixtures through the platform's own list: the
              plugin's "Show Test(s)" and "Show Fixture(s)" entries are gone. The
              intention is registered for every language: a fixture file has no
@@ -401,32 +391,17 @@
             <add-to-group group-id="EditorPopupMenu"
                           anchor="before" relative-to-action="CompareClipboardWithSelection"/>
         </action>
-        <!-- The two steps of a failure's stack: the caller above the frame
-             under the caret, the callee below it. Alt+Up/Down is taken by the
-             macOS keymaps (EditorSelectWord, MethodOverloadSwitch),
-             Ctrl+Up/Down by the editor's scroll and lookup, and
-             Cmd+Option+Up/Down by the platform's "Switch frames from anywhere
-             in the IDE", which is live while a debug session exists; the pair
-             is bound to Ctrl+Alt+PageUp/PageDown, free on every platform.
-             Anyone else can assign the actions in Settings | Keymap. -->
-        <action id="LuaUnit.StackUp"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitGoUpStackAction"
-                text="Go Up the Call Stack"
-                description="Go to the caller of the frame on this line">
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="ctrl alt PAGE_UP"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="ctrl alt PAGE_UP"/>
-            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt PAGE_UP"/>
-            <add-to-group group-id="EditorPopupMenu.GoTo" anchor="last"/>
-        </action>
-        <action id="LuaUnit.StackDown"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitGoDownStackAction"
-                text="Go Down the Call Stack"
-                description="Go to the callee of the frame on this line">
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="ctrl alt PAGE_DOWN"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="ctrl alt PAGE_DOWN"/>
-            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt PAGE_DOWN"/>
-            <add-to-group group-id="EditorPopupMenu.GoTo"
-                          anchor="after" relative-to-action="LuaUnit.StackUp"/>
+        <action id="LuaUnit.ShowState"
+                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowStateAction"
+                text="Show State at Failure"
+                description="Open the Lua state the selected test had at the moment of the failure">
+            <!-- F4 is the platform's "Jump to Source"; the action is enabled
+                 only while the tree shows a case with a captured state, so
+                 everywhere else the key keeps its own meaning. -->
+            <keyboard-shortcut keymap="$default" first-keystroke="F4"/>
+            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="F4"/>
+            <keyboard-shortcut keymap="Mac OS X" first-keystroke="F4"/>
+            <add-to-group group-id="TestTreePopupMenu" anchor="first"/>
         </action>
         <action id="LuaUnit.CopyTestName"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitCopyTestNameAction"
