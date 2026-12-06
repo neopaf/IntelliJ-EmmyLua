@@ -92,7 +92,8 @@ class LuaUnitSnapshot(
 
         /**
          * A function: [text] is its source the way the runner wrote it
-         * (`@file:line`, `=string`, empty), [file]/[line] are where its text
+         * (`@file:line`, a `=name` chunk from `load`, `native` for a C
+         * function, empty), [file]/[line] are where its text
          * is defined, when the source names a file chunk: what a click on
          * the value in the state window jumps to.
          */

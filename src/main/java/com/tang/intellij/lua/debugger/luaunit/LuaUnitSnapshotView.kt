@@ -242,12 +242,20 @@ internal object LuaUnitSnapshotFrames {
         )
     }
 
-    /** `VariableValue` puts the brackets around a non-string key by itself. */
+    /** `VariableValue` puts the brackets around a non-string key by itself. A
+     *  key may be any value (a global's key, an entry of a table): the kinds
+     *  that have a readable form are shown by it, not as a generic `<key>` —
+     *  a function by its source (`@file.lua:line`, the same text its value
+     *  shows), a table by its size, and a cut value by the mark of the cut. */
     private fun nameText(name: LuaUnitSnapshot.Value): String = when (name) {
         is LuaUnitSnapshot.Value.Str -> name.value
         is LuaUnitSnapshot.Value.Num -> name.text
         is LuaUnitSnapshot.Value.Bool -> name.value.toString()
         LuaUnitSnapshot.Value.Nil -> "nil"
+        is LuaUnitSnapshot.Value.Function -> name.text.ifEmpty { "<function>" }
+        is LuaUnitSnapshot.Value.Table -> "{${name.count} items}"
+        is LuaUnitSnapshot.Value.Ref -> "(table#${name.id})"
+        LuaUnitSnapshot.Value.Truncated -> "<truncated>"
         else -> "<key>"
     }
 

@@ -208,10 +208,13 @@ still describes the case below it.
   expands to that table's entries, so a shared table — or a cycle — is never a
   dead end. Every value the limits cut is marked as truncated. The limits are
   the depth (32), the number of entries of one table (1000), the length of one
-  string (4096), the number of nodes (50 000) and the size of one snapshot
-  (4 MB); the project store keeps 32 MB of states. The limits were measured on
+  string (4096), the number of nodes (100 000) and the size of one snapshot
+  (8 MB); the project store keeps 32 MB of states. The limits were measured on
   failing cases of a real project (7–8 thousand nodes, tables of up to 338
-  entries and 27 levels deep): those snapshots carry no truncated value. The
+  entries and 27 levels deep, and a run of three cases that took 50 000 nodes
+  with 2.7 MB): those snapshots carry no truncated value. A key of a table
+  that is not a string or a number is shown by its own text — a function by
+  its `@file.lua:line`, a table by its size — not as a generic `<key>`. The
   window is a snapshot, not a live session: nothing can be stepped or
   evaluated, and the same window is reused for the next failed case. A value
   that names a place in the sources — a function's `@file.lua:line` — is a
@@ -387,7 +390,7 @@ still describes the case below it.
   serialized in the error handler while the stack is still alive. The block
   starts with the case's own definition (`test`: function, id, desc, file,
   line); `_G` is not serialized. The data is bounded by depth (32), entries of
-  one table (1000), string length (4096), node count (50 000) and size (4 MB),
+  one table (1000), string length (4096), node count (100 000) and size (8 MB),
   and every cut value is marked as truncated.
 - `LuaUnitSnapshot` / `LuaUnitSnapshots` — the snapshot model and its project
   store: the console parses a snapshot when it arrives, a new run replaces the

@@ -159,8 +159,12 @@ local SNAPSHOT_CHUNK_SIZE = 8000
 local SNAPSHOT_DEPTH = tonumber(options.snapshot_depth) or 32
 local SNAPSHOT_ITEMS = tonumber(options.snapshot_items) or 1000
 local SNAPSHOT_STRING = tonumber(options.snapshot_string) or 4096
-local SNAPSHOT_NODES = tonumber(options.snapshot_nodes) or 50000
-local SNAPSHOT_BYTES = tonumber(options.snapshot_bytes) or (4 * 1024 * 1024)
+local SNAPSHOT_NODES = tonumber(options.snapshot_nodes) or 100000
+local SNAPSHOT_BYTES = tonumber(options.snapshot_bytes) or (8 * 1024 * 1024)
+-- The node count is the bound a real run hits first: three failing cases of a
+-- real project took their 50 000 nodes with 2.7 MB of the 4 MB size bound.
+-- The count is doubled for headroom, and the size is raised with it: 100 000
+-- nodes of that shape are about 5.4 MB.
 -- Top-level globals are shown by name, never expanded deeper: the global table
 -- of a real project is far too large to fit into a snapshot.
 local SNAPSHOT_GLOBALS = tonumber(options.snapshot_globals) or SNAPSHOT_ITEMS
@@ -375,9 +379,16 @@ local function dumpValue(context, value, depth)
         if debug and debug.getinfo then
             local ok, info = pcall(debug.getinfo, value, 'Sn')
             if ok and info then
-                source = info.source or ''
-                if info.linedefined then
-                    source = source .. ':' .. info.linedefined
+                if info.what == 'C' then
+                    -- A C function: `debug.getinfo` names no file and reports
+                    -- no definition line (`=[C]`, `-1`); "native" says what it
+                    -- is instead of spelling the marker out.
+                    source = 'native'
+                else
+                    source = info.source or ''
+                    if info.linedefined then
+                        source = source .. ':' .. info.linedefined
+                    end
                 end
             end
         end
