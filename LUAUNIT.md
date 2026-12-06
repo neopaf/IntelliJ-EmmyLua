@@ -200,14 +200,23 @@ still describes the case below it.
   message, and the call stack of the case is kept for its trace.
 - **Double-click on a failed case** opens its source *and* the state the case
   had at the moment of the failure, in the Debug tool window: the frames of the
-  failing call with their locals and upvalues, and the globals at their top
-  level. A table is expanded to the depth the runner serialized (tables are
-  referenced, not copied, so a cycle is a cycle); every value the limits cut is
-  marked as truncated. The window is a snapshot, not a live session: nothing
-  can be stepped or evaluated, and the same window is reused for the next
-  failed case. A case whose failure was not caught by the runner's own body
-  handler (a `setUp`/`tearDown` failure, a file that did not load) has no
-  snapshot — the double-click then only opens the source.
+  failing call with their locals and upvalues, and the bottom frame
+  **Test Globals** — the case's declaration as its position (a click opens it)
+  and the globals of the run as its variables. `_G` is skipped: it only repeats
+  every other global. A table is expanded level by level (up to the snapshot's
+  depth); a table already written is referenced, and the reference still
+  expands to that table's entries, so a shared table — or a cycle — is never a
+  dead end. Every value the limits cut is marked as truncated. The limits are
+  the depth (32), the number of entries of one table (1000), the length of one
+  string (4096), the number of nodes (50 000) and the size of one snapshot
+  (4 MB); the project store keeps 32 MB of states. The limits were measured on
+  failing cases of a real project (7–8 thousand nodes, tables of up to 338
+  entries and 27 levels deep): those snapshots carry no truncated value. The
+  window is a snapshot, not a live session: nothing can be stepped or
+  evaluated, and the same window is reused for the next failed case. A case
+  whose failure was not caught by the runner's own body handler (a
+  `setUp`/`tearDown` failure, a file that did not load) has no snapshot — the
+  double-click then only opens the source.
 - **Copy Test Name** in the tree's context menu copies the name LuaUnit itself
   accepts: `test_ccri_cps_fail` for a declared function, the row's own
   `ccri_int` for a generated case. The description the tree shows in
@@ -361,9 +370,11 @@ still describes the case below it.
   LuaUnit semantics, emits line-based markers (`CASE`, `SKIP`, `FAIL`, `DONE`,
   `FILE`) that the IDE parses into the tree. Its `SNAPSHOT_BEGIN`/`CHUNK`/`END`
   block carries the state of a failed case (frames, locals, upvalues, globals),
-  serialized in the error handler while the stack is still alive; the data is
-  bounded by depth, items, string length, node count and size, and every cut
-  value is marked as truncated.
+  serialized in the error handler while the stack is still alive. The block
+  starts with the case's own definition (`test`: function, id, desc, file,
+  line); `_G` is not serialized. The data is bounded by depth (32), entries of
+  one table (1000), string length (4096), node count (50 000) and size (4 MB),
+  and every cut value is marked as truncated.
 - `LuaUnitSnapshot` / `LuaUnitSnapshots` — the snapshot model and its project
   store: the console parses a snapshot when it arrives, a new run replaces the
   previous states, and the state of a case is found by the same key the run

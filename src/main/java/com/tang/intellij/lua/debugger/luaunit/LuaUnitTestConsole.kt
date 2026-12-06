@@ -627,9 +627,9 @@ class LuaUnitTestConsole(
         if (virtualFile == null) {
             return
         }
-        // With the focus: without it the caret of an already open editor may
-        // stay where it was, and the click looks like a no-op.
-        LuaUnitNavigation.open(project, virtualFile, line, true)
+        // The tree keeps the focus: the click only scrolls the editor to the
+        // line, it does not switch the reader away from the results.
+        LuaUnitNavigation.open(project, virtualFile, line, false)
     }
 
     /** The line of the field a generated case's message names, or 0. */
@@ -1217,7 +1217,7 @@ class LuaUnitTestConsole(
         return buildString {
             append("stack traceback:")
             for (frame in case.stack) {
-                append("\n\t").append(frame.file).append(':').append(frame.line)
+                append("\n\t").append(displayPath(frame.file)).append(':').append(frame.line)
                 if (frame.functionName.isNotEmpty()) {
                     append(": in ").append(frame.functionName)
                 }
@@ -1225,6 +1225,15 @@ class LuaUnitTestConsole(
         }
     }
 
+
+    /**
+     * A path as the console prints it: a file inside the project is shown from
+     * the project root, the way a live run's traceback reads.
+     */
+    private fun displayPath(file: String): String {
+        val base = configuration.project.basePath?.trimEnd('/') ?: return file
+        return if (file.startsWith("$base/")) file.substring(base.length + 1) else file
+    }
 
     /** A suite's or case's file as an absolute path: relative files (the
       * manifest's entries, a discovery source) resolve from the project root,

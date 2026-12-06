@@ -146,13 +146,14 @@ internal object LuaUnitSnapshotFrames {
         fallbackName: String,
         declaration: Pair<String, Int>? = null
     ): List<EmmyDebugStackFrame> {
+        val tables = snapshot.tables
         val frames = ArrayList<EmmyDebugStackFrame>(snapshot.frames.size + 1)
         snapshot.frames.forEach { frame ->
             // A frame without a name of its own (a helper the case calls, a
             // callback of the data generator) is still part of the clicked
             // case: the case's own name says which test the reader looks at.
             val name = frame.function.ifEmpty { fallbackName }
-            frames.add(EmmyDebugStackFrame(stackOf(frame, name), null, project))
+            frames.add(EmmyDebugStackFrame(stackOf(frame, name, tables), null, project))
         }
         // The case and the globals it ran with: one frame. A click on it
         // opens the case's declaration, and the variables below it are the
@@ -172,7 +173,7 @@ internal object LuaUnitSnapshotFrames {
                         line = line,
                         functionName = "Test Globals",
                         level = 0,
-                        localVariables = snapshot.globals.map { variable(it.name, it.value) },
+                        localVariables = snapshot.globals.map { variable(it.name, it.value, tables) },
                         upvalueVariables = emptyList()
                     ),
                     null,
@@ -183,24 +184,34 @@ internal object LuaUnitSnapshotFrames {
         return frames
     }
 
-    private fun stackOf(frame: LuaUnitSnapshot.Frame, name: String) = Stack(
+    private fun stackOf(
+        frame: LuaUnitSnapshot.Frame,
+        name: String,
+        tables: Map<Int, LuaUnitSnapshot.Value.Table>
+    ) = Stack(
         file = frame.file,
         line = frame.line,
         functionName = name.ifEmpty { "<anonymous>" },
         level = 0,
-        localVariables = frame.locals.map { variable(it.name, it.value) },
-        upvalueVariables = frame.upvalues.map { variable(it.name, it.value) }
+        localVariables = frame.locals.map { variable(it.name, it.value, tables) },
+        upvalueVariables = frame.upvalues.map { variable(it.name, it.value, tables) }
     )
 
-    private fun variable(name: LuaUnitSnapshot.Value, value: LuaUnitSnapshot.Value) =
+    private fun variable(
+        name: LuaUnitSnapshot.Value,
+        value: LuaUnitSnapshot.Value,
+        tables: Map<Int, LuaUnitSnapshot.Value.Table>,
+        seen: Set<Int> = emptySet(),
+        depth: Int = 0
+    ) =
         VariableValue(
             name = nameText(name),
             nameType = nameType(name),
-            value = valueText(value),
+            value = valueText(value, tables),
             valueType = valueType(value),
             valueTypeName = typeName(value),
             cacheId = 0,
-            children = childrenOf(value)
+            children = childrenOf(value, tables, seen, depth)
         )
 
     /** `VariableValue` puts the brackets around a non-string key by itself. */
@@ -220,12 +231,38 @@ internal object LuaUnitSnapshotFrames {
         else -> LuaValueType.TSTRING.ordinal
     }
 
-    private fun childrenOf(value: LuaUnitSnapshot.Value): List<VariableValue>? =
-        when (value) {
-            is LuaUnitSnapshot.Value.Table ->
-                value.items.map { variable(it.key, it.value) }
+    private fun childrenOf(
+        value: LuaUnitSnapshot.Value,
+        tables: Map<Int, LuaUnitSnapshot.Value.Table>,
+        seen: Set<Int>,
+        depth: Int
+    ): List<VariableValue>? {
+        if (depth >= MAX_DEPTH) {
+            return null
+        }
+        return when (value) {
+            is LuaUnitSnapshot.Value.Table -> {
+                if (value.id in seen) {
+                    return null
+                }
+                val path = seen + value.id
+                value.items.map { variable(it.key, it.value, tables, path, depth + 1) }
+            }
+            // A table already written earlier: its entries are known, and a
+            // reference must be openable, not a dead end. A reference back to
+            // a table on this path is left closed: the tree must stay finite.
+            is LuaUnitSnapshot.Value.Ref -> {
+                val table = tables[value.id]
+                if (table == null || value.id in seen) {
+                    null
+                } else {
+                    val path = seen + value.id
+                    table.items.map { variable(it.key, it.value, tables, path, depth + 1) }
+                }
+            }
             else -> null
         }
+    }
 
     private fun valueType(value: LuaUnitSnapshot.Value): Int = when (value) {
         is LuaUnitSnapshot.Value.Nil -> LuaValueType.TNIL.ordinal
@@ -252,7 +289,13 @@ internal object LuaUnitSnapshotFrames {
         else -> "value"
     }
 
-    private fun valueText(value: LuaUnitSnapshot.Value): String = when (value) {
+    /** How deep the values are built eagerly: the rest is opened on demand. */
+    private const val MAX_DEPTH = 8
+
+    private fun valueText(
+        value: LuaUnitSnapshot.Value,
+        tables: Map<Int, LuaUnitSnapshot.Value.Table>
+    ): String = when (value) {
         is LuaUnitSnapshot.Value.Nil -> "nil"
         is LuaUnitSnapshot.Value.Bool -> value.value.toString()
         is LuaUnitSnapshot.Value.Num -> value.text
@@ -272,7 +315,14 @@ internal object LuaUnitSnapshotFrames {
             }
             append('}')
         }
-        is LuaUnitSnapshot.Value.Ref -> "(reference table#${value.id})"
+        is LuaUnitSnapshot.Value.Ref -> {
+            val table = tables[value.id]
+            if (table == null) {
+                "(reference table#${value.id})"
+            } else {
+                "{${table.count} items}"
+            }
+        }
         is LuaUnitSnapshot.Value.Function -> value.source.ifEmpty { "function" }
         LuaUnitSnapshot.Value.Truncated -> "<truncated>"
         else -> ""
