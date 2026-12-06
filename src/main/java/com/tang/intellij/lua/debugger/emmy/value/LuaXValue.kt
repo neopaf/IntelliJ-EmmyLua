@@ -61,6 +61,20 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
         xNavigatable.setSourcePosition(position)
     }
 
+    /** A value that names a place is read in the state window, not next to
+     *  the code: no "values inline" hint is wanted over the declaration of a
+     *  function — it only repeats the type of the value. The platform asks
+     *  this before it computes the position for a hint ([XValue.computeInlineDebuggerData]
+     *  — a hint is only made for [com.intellij.util.ThreeState.UNSURE]), and
+     *  the captured values answer [com.intellij.util.ThreeState.NO]. Values of
+     *  a live frame keep the platform's own behaviour. */
+    override fun computeInlineDebuggerData(callback: XInlineDebuggerDataCallback): com.intellij.util.ThreeState {
+        if (value.sourceFile != null) {
+            return com.intellij.util.ThreeState.NO
+        }
+        return super.computeInlineDebuggerData(callback)
+    }
+
     /**
      * Adds the platform's own hyperlink to the row of the value, when the
      * value names a place in the sources (a function of a captured state): the

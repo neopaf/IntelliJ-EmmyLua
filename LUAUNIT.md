@@ -216,8 +216,10 @@ still describes the case below it.
   evaluated, and the same window is reused for the next failed case. A value
   that names a place in the sources — a function's `@file.lua:line` — is a
   link in its own row: a plain click on it opens the place, so the context
-  menu's *Jump to Source* and `F4` are not needed (both keep working). A case
-  whose failure was not caught by the runner's own body handler (a
+  menu's *Jump to Source* and `F4` are not needed (both keep working). The
+  place gets no "values inline" hint in the editor: the platform's hint only
+  repeats the type of such a value. A case whose failure was not caught by
+  the runner's own body handler (a
   `setUp`/`tearDown` failure, a file that did not load) has no snapshot — the
   double-click then only opens the source.
 - The state window keeps the platform's **Console** tab, and the tab shows the
