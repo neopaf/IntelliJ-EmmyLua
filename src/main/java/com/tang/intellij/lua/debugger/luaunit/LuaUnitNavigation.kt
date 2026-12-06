@@ -67,23 +67,27 @@ object LuaUnitNavigation {
         }
         // The caret and the scroll are set explicitly: a reused editor does
         // not always follow the descriptor, and the click looked like a no-op.
-        editor.caretModel.moveToOffset(start + column)
-        editor.scrollingModel.scrollToCaret(
-            com.intellij.openapi.editor.ScrollType.CENTER
-        )
-        // The editor of a tab that has just been activated may be laid out
-        // after this call: the caret is set once more on the next tick.
-        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+        val offsetToShow = start + column
+        fun show() {
             if (project.isDisposed || editor.isDisposed) {
-                return@invokeLater
+                return
             }
             runCatching {
-                editor.caretModel.moveToOffset(start + column)
-                editor.scrollingModel.scrollToCaret(
+                editor.caretModel.moveToOffset(offsetToShow)
+                val position = editor.offsetToLogicalPosition(offsetToShow)
+                editor.scrollingModel.scrollTo(
+                    position,
                     com.intellij.openapi.editor.ScrollType.CENTER
                 )
+                editor.scrollingModel.scrollToCaret(com.intellij.openapi.editor.ScrollType.CENTER)
             }
         }
+        show()
+        // An editor of a tab that is opening is laid out after this call: the
+        // caret and the scroll are set again on the next two ticks.
+        val app = com.intellij.openapi.application.ApplicationManager.getApplication()
+        app.invokeLater { show() }
+        app.invokeLater { show() }
     }
 
     /**

@@ -823,7 +823,7 @@ class LuaUnitSnapshots(private val project: Project) :
         private val RUN_ACTIONS = setOf("Stop", "Rerun", "Restart")
 
         /** What all the states of a run may take in the workspace file. */
-        private const val MAX_BYTES = 8L * 1024 * 1024
+        private const val MAX_BYTES = 32L * 1024 * 1024
 
         fun getInstance(project: Project): LuaUnitSnapshots = project.service()
     }

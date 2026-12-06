@@ -156,11 +156,11 @@ local SNAPSHOT_END_MARK = MARK .. 'SNAPSHOT_END@@'
 -- length limits and above the overhead of the marker section.
 local SNAPSHOT_CHUNK_SIZE = 8000
 
-local SNAPSHOT_DEPTH = tonumber(options.snapshot_depth) or 4
-local SNAPSHOT_ITEMS = tonumber(options.snapshot_items) or 100
-local SNAPSHOT_STRING = tonumber(options.snapshot_string) or 200
-local SNAPSHOT_NODES = tonumber(options.snapshot_nodes) or 5000
-local SNAPSHOT_BYTES = tonumber(options.snapshot_bytes) or (512 * 1024)
+local SNAPSHOT_DEPTH = tonumber(options.snapshot_depth) or 32
+local SNAPSHOT_ITEMS = tonumber(options.snapshot_items) or 1000
+local SNAPSHOT_STRING = tonumber(options.snapshot_string) or 4096
+local SNAPSHOT_NODES = tonumber(options.snapshot_nodes) or 50000
+local SNAPSHOT_BYTES = tonumber(options.snapshot_bytes) or (4 * 1024 * 1024)
 -- Top-level globals are shown by name, never expanded deeper: the global table
 -- of a real project is far too large to fit into a snapshot.
 local SNAPSHOT_GLOBALS = tonumber(options.snapshot_globals) or SNAPSHOT_ITEMS
@@ -345,13 +345,16 @@ local function dumpValue(context, value, depth)
         end
         context.ids = context.ids + 1
         id = context.ids
-        context.seen[value] = id
         local pairs, total = snapshotPairs(value, SNAPSHOT_ITEMS)
         if depth >= SNAPSHOT_DEPTH then
+            -- A table cut by the depth limit is NOT remembered: the same
+            -- table met higher in the tree (a global, a local) must be
+            -- written whole, not become a reference to this empty copy.
             append(context, '{"kind":"table","id":' .. id .. ',"items":[],"count":'
                 .. total .. ',"truncated":true}')
             return
         end
+        context.seen[value] = id
         append(context, '{"kind":"table","id":' .. id .. ',"items":[')
         local written = 0
         for _, pair in ipairs(pairs) do
@@ -611,8 +614,9 @@ local function dumpFrames(context)
     append(context, ']')
 end
 
---- The globals by name, top level only: a table among them is described by
---- its size and never expanded.
+--- The globals by name. `_G` is the global table itself and is skipped: it
+--- only repeats every other global. The values are expanded with the same
+--- depth as the locals, so a global table shows its own entries and theirs.
 local function dumpGlobals(context)
     append(context, '"globals":[')
     local env = snapshotGlobalsTable()
@@ -620,15 +624,17 @@ local function dumpGlobals(context)
         local pairs, total = snapshotPairs(env, SNAPSHOT_GLOBALS)
         local written = 0
         for _, pair in ipairs(pairs) do
-            if written > 0 then
-                append(context, ',')
+            if not (type(pair[1]) == 'string' and pair[1] == '_G') then
+                if written > 0 then
+                    append(context, ',')
+                end
+                append(context, '{"name":')
+                dumpValue(context, pair[1], 0)
+                append(context, ',"value":')
+                dumpValue(context, pair[2], 0)
+                append(context, '}')
+                written = written + 1
             end
-            append(context, '{"name":')
-            dumpValue(context, pair[1], SNAPSHOT_DEPTH)
-            append(context, ',"value":')
-            dumpValue(context, pair[2], SNAPSHOT_DEPTH)
-            append(context, '}')
-            written = written + 1
         end
         context.globalsTotal = total
         context.globalsWritten = written
@@ -636,12 +642,8 @@ local function dumpGlobals(context)
     append(context, ']')
 end
 
--- The function of the case that is running: the definition (function/desc/id)
--- is read from it when the case fails.
+-- The function of the case that is running and its declaration, as "file:line".
 local currentCaseFunc = nil
-
--- The declaration of the running case as "file:line": the state window shows
--- it as the position of its "test" frame.
 local caseSource = nil
 
 local function caseSourceParts(source)
@@ -1206,7 +1208,10 @@ local function traced(func)
             -- left to read. A failure of the snapshot itself must never hide
             -- the case's own failure.
             if currentCase ~= nil and options.snapshot ~= 'false' then
-                pcall(emitSnapshot, currentCase)
+                local ok, err = pcall(emitSnapshot, currentCase)
+                if not ok then
+                    io.stderr:write('[LuaUnit] snapshot: ' .. tostring(err) .. '\n')
+                end
             end
             return err
         end))
