@@ -543,12 +543,13 @@ class LuaUnitSnapshots(private val project: Project) :
             // The tab is reused for the next case: its console follows the
             // case the window shows now, not the one it was created for.
             fillConsole(session)
+            val title = tabTitleOf(snapshot.caseName)
             val descriptor = descriptorOf(session)
             if (descriptor != null) {
                 hookFramesList(descriptor)
                 hideEvaluateField(session)
                 hideThreadsChooser(session)
-                renameTab(descriptor, tabTitleOf(snapshot.caseName))
+                renameTab(descriptor, title)
             }
             val caseKey = keyOf(currentFile, currentCaseName)
             val record = LuaUnitRunIndex.getInstance(project).caseByKey(caseKey)
@@ -586,9 +587,13 @@ class LuaUnitSnapshots(private val project: Project) :
                         .onFailure { log.warn("state frames not selected: ${it.message}", it) }
                     hideEvaluateField(session)
                     descriptorOf(session)?.let {
+                        // The content of a fresh session joins the tool window
+                        // after the first tick: it is titled here too, or the
+                        // tab keeps the plain case name.
+                        runCatching { renameTab(it, title) }
                         stripRunActionsOfWindow(it)
                     }
-                    selectFramesLater(session)
+                    selectFramesLater(session, title = title)
                 }
             }
         }
@@ -817,8 +822,11 @@ class LuaUnitSnapshots(private val project: Project) :
         return true
     }
 
-    /** The content of a fresh session builds with a delay: keep selecting. */
-    private fun selectFramesLater(session: XDebugSession, attempt: Int = 0) {
+    /**
+     * The content of a fresh session builds with a delay: keep selecting the
+     * frames and re-titling the tab until both stick, or the attempts run out.
+     */
+    private fun selectFramesLater(session: XDebugSession, attempt: Int = 0, title: String = "") {
         if (project.isDisposed || attempt > 6) {
             return
         }
@@ -832,10 +840,13 @@ class LuaUnitSnapshots(private val project: Project) :
                     val done = runCatching { selectFrames(session) }
                         .onFailure { log.warn("state frames not selected: ${it.message}", it) }
                         .getOrDefault(false)
-                    if (done) {
+                    if (title.isNotEmpty()) {
+                        runCatching { descriptorOf(session)?.let { renameTab(it, title) } }
+                    }
+                    if (done && title.isEmpty()) {
                         return@invokeLater
                     }
-                    selectFramesLater(session, attempt + 1)
+                    selectFramesLater(session, attempt + 1, title)
                 }
             }, 150, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
