@@ -1,0 +1,203 @@
+/*
+ * Copyright (c) 2017. tangzx(love.tangzx@qq.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.tang.intellij.lua.debugger.luaunit
+
+import com.intellij.openapi.project.Project
+import com.intellij.xdebugger.XDebugProcess
+import com.intellij.xdebugger.XDebugSession
+import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
+import com.tang.intellij.lua.debugger.LuaDebuggerEditorsProvider
+import com.tang.intellij.lua.debugger.emmy.EmmyDebugStackFrame
+import com.tang.intellij.lua.debugger.emmy.LuaValueType
+import com.tang.intellij.lua.debugger.emmy.Stack
+import com.tang.intellij.lua.debugger.emmy.VariableValue
+
+/**
+ * The debug process behind the snapshot window.
+ *
+ * <p>Nothing runs: XDebugProcess creates the platform's default debug process
+ * handler when [doGetProcessHandler] is not overridden, and every action that
+ * would resume or step is a no-op. The window exists to give the platform the
+ * Frames and Variables panels it expects.
+ */
+class LuaUnitSnapshotProcess(
+    session: XDebugSession,
+    private val onStopped: (LuaUnitSnapshotProcess) -> Unit
+) : XDebugProcess(session) {
+
+    override fun getEditorsProvider(): XDebuggerEditorsProvider = LuaDebuggerEditorsProvider()
+
+    override fun sessionInitialized() {
+        super.sessionInitialized()
+        session.setPauseActionSupported(false)
+    }
+
+    override fun stop() {
+        onStopped(this)
+    }
+}
+
+/**
+ * The captured state as the frames of the Emmy debugger.
+ *
+ * <p>A snapshot is the same data the live debugger receives from its backend
+ * (file, line, function, locals and upvalues), so it is converted to the very
+ * [Stack] and [VariableValue] structures the Emmy frames and values are built
+ * from: the Frames and Variables panels, the presentation of every Lua type and
+ * the stack filter are the debugger's own, not a copy of them.
+ *
+ * <p>The frames carry no process: a snapshot is read from memory, and there is
+ * nothing to evaluate (see [com.tang.intellij.lua.debugger.emmy.value.TableXValue],
+ * which shows the serialized children then).
+ */
+internal object LuaUnitSnapshotFrames {
+
+    /**
+     * The frames of the failure, with the globals as the last one.
+     *
+     * <p>[fallbackName] names the innermost frame when the runner could not: a
+     * case whose function has no name of its own (a generated case, a callback
+     * of a table) is still the test the reader clicked, and its name is better
+     * than "<anonymous>".
+     */
+    fun of(
+        project: Project,
+        snapshot: LuaUnitSnapshot,
+        fallbackName: String
+    ): List<EmmyDebugStackFrame> {
+        val frames = ArrayList<EmmyDebugStackFrame>(snapshot.frames.size + 1)
+        snapshot.frames.forEach { frame ->
+            // A frame without a name of its own (a helper the case calls, a
+            // callback of the data generator) is still part of the clicked
+            // case: the case's own name says which test the reader looks at.
+            val name = frame.function.ifEmpty { fallbackName }
+            frames.add(EmmyDebugStackFrame(stackOf(frame, name), null, project))
+        }
+        if (snapshot.globals.isNotEmpty()) {
+            frames.add(
+                EmmyDebugStackFrame(
+                    Stack(
+                        file = "",
+                        line = 0,
+                        functionName = "Globals (top level)",
+                        level = 0,
+                        localVariables = snapshot.globals.map { variable(it.name, it.value) },
+                        upvalueVariables = emptyList()
+                    ),
+                    null,
+                    project
+                )
+            )
+        }
+        return frames
+    }
+
+    private fun stackOf(frame: LuaUnitSnapshot.Frame, name: String) = Stack(
+        file = frame.file,
+        line = frame.line,
+        functionName = name.ifEmpty { "<anonymous>" },
+        level = 0,
+        localVariables = frame.locals.map { variable(it.name, it.value) },
+        upvalueVariables = frame.upvalues.map { variable(it.name, it.value) }
+    )
+
+    private fun variable(name: LuaUnitSnapshot.Value, value: LuaUnitSnapshot.Value) =
+        VariableValue(
+            name = nameText(name),
+            nameType = nameType(name),
+            value = valueText(value),
+            valueType = valueType(value),
+            valueTypeName = typeName(value),
+            cacheId = 0,
+            children = childrenOf(value)
+        )
+
+    /** `VariableValue` puts the brackets around a non-string key by itself. */
+    private fun nameText(name: LuaUnitSnapshot.Value): String = when (name) {
+        is LuaUnitSnapshot.Value.Str -> name.value
+        is LuaUnitSnapshot.Value.Num -> name.text
+        is LuaUnitSnapshot.Value.Bool -> name.value.toString()
+        LuaUnitSnapshot.Value.Nil -> "nil"
+        else -> "<key>"
+    }
+
+    private fun nameType(name: LuaUnitSnapshot.Value): Int = when (name) {
+        is LuaUnitSnapshot.Value.Str -> LuaValueType.TSTRING.ordinal
+        is LuaUnitSnapshot.Value.Num -> LuaValueType.TNUMBER.ordinal
+        is LuaUnitSnapshot.Value.Bool -> LuaValueType.TBOOLEAN.ordinal
+        LuaUnitSnapshot.Value.Nil -> LuaValueType.TNIL.ordinal
+        else -> LuaValueType.TSTRING.ordinal
+    }
+
+    private fun childrenOf(value: LuaUnitSnapshot.Value): List<VariableValue>? =
+        when (value) {
+            is LuaUnitSnapshot.Value.Table ->
+                value.items.map { variable(it.key, it.value) }
+            else -> null
+        }
+
+    private fun valueType(value: LuaUnitSnapshot.Value): Int = when (value) {
+        is LuaUnitSnapshot.Value.Nil -> LuaValueType.TNIL.ordinal
+        is LuaUnitSnapshot.Value.Bool -> LuaValueType.TBOOLEAN.ordinal
+        is LuaUnitSnapshot.Value.Num -> LuaValueType.TNUMBER.ordinal
+        is LuaUnitSnapshot.Value.Str -> LuaValueType.TSTRING.ordinal
+        is LuaUnitSnapshot.Value.Table -> LuaValueType.TTABLE.ordinal
+        is LuaUnitSnapshot.Value.Ref -> LuaValueType.TTABLE.ordinal
+        is LuaUnitSnapshot.Value.Function -> LuaValueType.TFUNCTION.ordinal
+        // Nothing to expand and no evaluator to ask: the debugger's own
+        // "one line value" (AnyXValue) is what such a value is.
+        else -> LuaValueType.TTHREAD.ordinal
+    }
+
+    private fun typeName(value: LuaUnitSnapshot.Value): String = when (value) {
+        is LuaUnitSnapshot.Value.Nil -> "nil"
+        is LuaUnitSnapshot.Value.Bool -> "boolean"
+        is LuaUnitSnapshot.Value.Num -> "number"
+        is LuaUnitSnapshot.Value.Str -> "string"
+        is LuaUnitSnapshot.Value.Table -> "table"
+        is LuaUnitSnapshot.Value.Ref -> "table"
+        is LuaUnitSnapshot.Value.Function -> "function"
+        is LuaUnitSnapshot.Value.Other -> value.kind
+        else -> "value"
+    }
+
+    private fun valueText(value: LuaUnitSnapshot.Value): String = when (value) {
+        is LuaUnitSnapshot.Value.Nil -> "nil"
+        is LuaUnitSnapshot.Value.Bool -> value.value.toString()
+        is LuaUnitSnapshot.Value.Num -> value.text
+        is LuaUnitSnapshot.Value.Str -> buildString {
+            append(value.value)
+            if (value.truncated) {
+                append('…')
+            }
+            if (value.length > value.value.length) {
+                append(" (").append(value.length).append(" chars)")
+            }
+        }
+        is LuaUnitSnapshot.Value.Table -> buildString {
+            append('{').append(value.count).append(" items")
+            if (value.truncated) {
+                append(", truncated")
+            }
+            append('}')
+        }
+        is LuaUnitSnapshot.Value.Ref -> "(reference table#${value.id})"
+        is LuaUnitSnapshot.Value.Function -> value.source.ifEmpty { "function" }
+        LuaUnitSnapshot.Value.Truncated -> "<truncated>"
+        else -> ""
+    }
+}

@@ -45,7 +45,14 @@ class LuaExecutionStack(frames: List<XStackFrame>) : XExecutionStack("LuaStack")
     }
 
     override fun computeStackFrames(i: Int, xStackFrameContainer: XExecutionStack.XStackFrameContainer) {
-        val stackFrameContainerEx = xStackFrameContainer as XStackFrameContainerEx
-        stackFrameContainerEx.addStackFrames(stackFrameList, topFrame, true)
+        // The frontend of the debugger asks for the frames through a proxy
+        // container, which may not implement the impl-only interface: the
+        // frames are still given, just without the "selected frame" hint.
+        val stackFrameContainerEx = xStackFrameContainer as? XStackFrameContainerEx
+        if (stackFrameContainerEx != null) {
+            stackFrameContainerEx.addStackFrames(stackFrameList, topFrame, true)
+        } else {
+            xStackFrameContainer.addStackFrames(stackFrameList, true)
+        }
     }
 }

@@ -197,7 +197,17 @@ still describes the case below it.
 - Plain test output (`print`, `dbg`) goes to the case node it belongs to.
 - A failure caught and re-raised (`error(e)` after `pcall`) reports its **root
   cause**: the reason the console saw is shown instead of the wrapper's own
-  message, and the call stack of the case is kept for the steps.
+  message, and the call stack of the case is kept for its trace.
+- **Double-click on a failed case** opens its source *and* the state the case
+  had at the moment of the failure, in the Debug tool window: the frames of the
+  failing call with their locals and upvalues, and the globals at their top
+  level. A table is expanded to the depth the runner serialized (tables are
+  referenced, not copied, so a cycle is a cycle); every value the limits cut is
+  marked as truncated. The window is a snapshot, not a live session: nothing
+  can be stepped or evaluated, and the same window is reused for the next
+  failed case. A case whose failure was not caught by the runner's own body
+  handler (a `setUp`/`tearDown` failure, a file that did not load) has no
+  snapshot — the double-click then only opens the source.
 - **Copy Test Name** in the tree's context menu copies the name LuaUnit itself
   accepts: `test_ccri_cps_fail` for a declared function, the row's own
   `ccri_int` for a generated case. The description the tree shows in
@@ -262,9 +272,9 @@ still describes the case below it.
 - The case the editor works on is the one the caret stands on: putting the
   caret on a line where **one** test failed selects that test, and the tests
   tree shows its node selected, exactly as after a click on it. The hint then
-  shows that case's text and name, `Related Symbol` goes to it at once, and
-  the call-stack steps are offered. A line where several tests failed gives no
-  choice — the run does not say which of them the reader means.
+  shows that case's text and name, and `Related Symbol` goes to it at once.
+  A line where several tests failed gives no choice — the run does not say
+  which of them the reader means.
 - When several tests failed on the same line with **different** texts, the hint
   hides the texts and reads `Click here/tree to select test (N)` in the link
   colour; a click opens the list of tests. A case opened from the run/debug
@@ -297,12 +307,6 @@ still describes the case below it.
   list of tests, the text of a comparison its diff. On an `error()` the text is
   red and underlined and leads to the test; a case known from the tree is never
   asked about — the click goes straight to it.
-- **Go Up the Call Stack** / **Go Down the Call Stack** (`Ctrl+Alt+PgUp` /
-  `Ctrl+Alt+PgDn`, and the same entries at the end of *Go To* in the context
-  menu) walk the traceback of the case the reader opened from the run/debug
-  tree, frame by frame. Without that choice a line shows no such entries: the
-  line's several failures share it, and the run does not say which trace the
-  user means. The keys can be reassigned in *Settings | Keymap*.
 - The results of a run are published while it still goes, at most once a
   second: the hints and the gutter icons of the cases finished so far appear
   during a long run, not only after its last suite. The results of the previous
@@ -355,7 +359,19 @@ still describes the case below it.
   fails with that explanation instead of a relative path Lua cannot open.
 - `emmylua_luaunit.lua` — the bundled runner: loads the test file with plain
   LuaUnit semantics, emits line-based markers (`CASE`, `SKIP`, `FAIL`, `DONE`,
-  `FILE`) that the IDE parses into the tree.
+  `FILE`) that the IDE parses into the tree. Its `SNAPSHOT_BEGIN`/`CHUNK`/`END`
+  block carries the state of a failed case (frames, locals, upvalues, globals),
+  serialized in the error handler while the stack is still alive; the data is
+  bounded by depth, items, string length, node count and size, and every cut
+  value is marked as truncated.
+- `LuaUnitSnapshot` / `LuaUnitSnapshots` — the snapshot model and its project
+  store: the console parses a snapshot when it arrives, a new run replaces the
+  previous states, and the state of a case is found by the same key the run
+  index uses. `LuaUnitSnapshotFrames` converts a snapshot into the Emmy
+  debugger's own `Stack`/`VariableValue` structures, so the Frames and Variables
+  panels, the Lua value presentation and the stack filter are the debugger's,
+  and `LuaUnitSnapshotProcess` is the process behind the window: there is no
+  live Lua, only the captured data and the platform's default process handler.
 - `emmylua_diff.lua` — attaches expected/actual values to assertion messages
   so the IDE can offer the diff viewer.
 - `LuaUnitProtocol` / `LuaUnitOutputConverter` / `LuaUnitTestConsole` — the

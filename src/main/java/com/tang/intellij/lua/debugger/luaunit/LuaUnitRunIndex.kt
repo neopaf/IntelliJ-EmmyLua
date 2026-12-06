@@ -162,18 +162,6 @@ class LuaUnitRunIndex(private val project: Project) :
         var functionName: String = ""
     }
 
-    /**
-     * A step of a stack in one file: [frame] stands on the line the mark is
-     * drawn on, [target] is the frame the click opens — the caller above it
-     * ([up]) or the callee below it ([up] = false).
-     */
-    class CallLink(
-        val frame: StackFrame,
-        val target: StackFrame,
-        val caseKey: String,
-        val up: Boolean
-    )
-
     class State {
         var cases: MutableList<CaseResult> = ArrayList()
         var lastRun: Long = 0
@@ -207,9 +195,6 @@ class LuaUnitRunIndex(private val project: Project) :
      * asks for the links of a file while the daemon paints every leaf of it,
      * so the grouping is done once per file, the way [lineCache] is.
      */
-    @Volatile
-    private var stackCache: Map<String, List<CallLink>> = emptyMap()
-
     /**
      * The case the user last opened from the test tree: only its stack is
      * marked in the gutter. Null means no case has been chosen since the run
@@ -227,15 +212,6 @@ class LuaUnitRunIndex(private val project: Project) :
         val changed = activeKey != key
         activeKey = key
         return changed
-    }
-
-    /**
-     * Makes the case behind [key] the chosen one — the step of its stack names
-     * the case by that key, never by the file and the name apart.
-     */
-    fun setActiveCaseByKey(key: String): Boolean {
-        val case = caseByKey(key) ?: return false
-        return setActiveCase(case.testFile, case.caseName)
     }
 
     /** The record behind [key] (see [CaseResult.key]), or null. */
@@ -256,7 +232,6 @@ class LuaUnitRunIndex(private val project: Project) :
         state.cases = ArrayList()
         directoryCache = null
         lineCache = emptyMap()
-        stackCache = emptyMap()
     }
 
     override fun getState(): State = state
@@ -297,7 +272,6 @@ class LuaUnitRunIndex(private val project: Project) :
         }
         directoryCache = null
         lineCache = emptyMap()
-        stackCache = emptyMap()
         // The records were stored by another session, maybe in another
         // checkout: the files of a branch that is not checked out any more are
         // not in this one, and their fixtures would colour the tree.
@@ -347,7 +321,6 @@ class LuaUnitRunIndex(private val project: Project) :
         state.lastRun = System.currentTimeMillis()
         directoryCache = null
         lineCache = emptyMap()
-        stackCache = emptyMap()
         // A run of one file says nothing about the files of another checkout:
         // their records would keep colouring fixtures the tree still shows.
         pruneMissing()
@@ -409,7 +382,6 @@ class LuaUnitRunIndex(private val project: Project) :
         state.cases = ArrayList(kept)
         directoryCache = null
         lineCache = emptyMap()
-        stackCache = emptyMap()
         return true
     }
 
@@ -485,8 +457,7 @@ class LuaUnitRunIndex(private val project: Project) :
         if (changed) {
             directoryCache = null
             lineCache = emptyMap()
-            stackCache = emptyMap()
-        }
+            }
     }
 
     /**
@@ -622,33 +593,6 @@ class LuaUnitRunIndex(private val project: Project) :
             .groupBy { it.declarationLine }
         lineCache = lineCache + (path to grouped)
         return grouped
-    }
-
-    /**
-     * The steps of the stacks of the last runs, filed under the file of the
-     * frame they are drawn on: an upward step leads to the caller, a downward
-     * one to the callee.
-     */
-    fun stackLinksIn(file: String): List<CallLink> {
-        val path = canonical(file)
-        stackCache[path]?.let { return it }
-        val links = ArrayList<CallLink>()
-        for (case in state.cases) {
-            val stack = case.stack
-            val key = case.key()
-            for (index in 0 until stack.size - 1) {
-                val callee = stack[index]
-                val caller = stack[index + 1]
-                if (canonical(callee.file) == path) {
-                    links.add(CallLink(callee, caller, key, true))
-                }
-                if (canonical(caller.file) == path) {
-                    links.add(CallLink(caller, callee, key, false))
-                }
-            }
-        }
-        stackCache = stackCache + (path to links)
-        return links
     }
 
     /**

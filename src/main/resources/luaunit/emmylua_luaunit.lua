@@ -14,6 +14,9 @@
 --   @@EMLUA_LUAUNIT_FILE@@      <path>:<line>  fixture opened for reading
 --   @@EMLUA_LUAUNIT_EXPECTED@@  <dump>         expected/actual values of a failure
 --   @@EMLUA_LUAUNIT_ACTUAL@@    <dump>
+--   @@EMLUA_LUAUNIT_SNAPSHOT_BEGIN@@  <case>   the state at the moment of a failure
+--   @@EMLUA_LUAUNIT_SNAPSHOT_CHUNK@@  <text>   one chunk of the snapshot JSON
+--   @@EMLUA_LUAUNIT_SNAPSHOT_END@@            the snapshot block is complete
 --
 -- Everything printed between the markers belongs to the current case and is
 -- shown as that case's output.
@@ -126,6 +129,547 @@ end
 
 local function nilable(value)
     return value == nil and 'null' or quote(value)
+end
+
+-- ------------------------------------------------------------- snapshot
+
+-- The state of the Lua stack at the moment a case fails: the reader clicks a
+-- failed case long after the process is gone, so the frames, their locals and
+-- upvalues and the globals (top level only) are serialized eagerly, while the
+-- stack is still alive.
+--
+-- Everything is bounded: table depth, items per table, string length, node
+-- count and total size. A value beyond a bound is reported as truncated, not
+-- skipped, so the reader knows something was there.
+--
+-- Serialization never calls a metamethod: tables are walked with `next`, a
+-- function is described from `debug.getinfo`, and a value is never converted
+-- with `tostring`. Strings are escaped to pure ASCII (a non-ASCII character
+-- becomes `\uXXXX`), so the chunks the IDE reassembles cannot be split inside
+-- a character.
+
+local SNAPSHOT_BEGIN_MARK = MARK .. 'SNAPSHOT_BEGIN@@'
+local SNAPSHOT_CHUNK_MARK = MARK .. 'SNAPSHOT_CHUNK@@'
+local SNAPSHOT_END_MARK = MARK .. 'SNAPSHOT_END@@'
+
+-- A chunk is one emitted line: it must stay well below the platform's line
+-- length limits and above the overhead of the marker section.
+local SNAPSHOT_CHUNK_SIZE = 8000
+
+local SNAPSHOT_DEPTH = tonumber(options.snapshot_depth) or 4
+local SNAPSHOT_ITEMS = tonumber(options.snapshot_items) or 100
+local SNAPSHOT_STRING = tonumber(options.snapshot_string) or 200
+local SNAPSHOT_NODES = tonumber(options.snapshot_nodes) or 5000
+local SNAPSHOT_BYTES = tonumber(options.snapshot_bytes) or (512 * 1024)
+-- Top-level globals are shown by name, never expanded deeper: the global table
+-- of a real project is far too large to fit into a snapshot.
+local SNAPSHOT_GLOBALS = tonumber(options.snapshot_globals) or SNAPSHOT_ITEMS
+
+-- Scripts the snapshot skips: they are the machinery around the user's code,
+-- not the code whose state the reader asked for.
+local SNAPSHOT_SERVICE = {
+    ['emmylua_luaunit.lua'] = true,
+    ['emmylua_diff.lua'] = true,
+    ['luaunit.lua'] = true,
+    ['mobdebug.lua'] = true
+}
+
+--- Escapes a byte string to JSON: ASCII only, invalid UTF-8 is replaced.
+--- The escape is what lets the chunks be cut anywhere: no multi-byte
+--- character can be split by the chunk boundary.
+local function jsonQuote(value)
+    local out = { '"' }
+    local index = 1
+    local length = #value
+    while index <= length do
+        local byte = value:byte(index)
+        if byte == 34 then
+            out[#out + 1] = '\\"'
+            index = index + 1
+        elseif byte == 92 then
+            out[#out + 1] = '\\\\'
+            index = index + 1
+        elseif byte == 10 then
+            out[#out + 1] = '\\n'
+            index = index + 1
+        elseif byte == 13 then
+            out[#out + 1] = '\\r'
+            index = index + 1
+        elseif byte == 9 then
+            out[#out + 1] = '\\t'
+            index = index + 1
+        elseif byte < 32 or byte == 127 then
+            out[#out + 1] = string.format('\\u%04x', byte)
+            index = index + 1
+        elseif byte < 128 then
+            out[#out + 1] = string.char(byte)
+            index = index + 1
+        else
+            -- A code point: 2, 3 or 4 bytes of UTF-8.
+            local codePoint, size
+            local second = value:byte(index + 1)
+            local third = value:byte(index + 2)
+            local fourth = value:byte(index + 3)
+            if byte >= 0xC2 and byte <= 0xDF and second and second >= 0x80 and second <= 0xBF then
+                codePoint = (byte - 0xC0) * 0x40 + (second - 0x80)
+                size = 2
+            elseif byte >= 0xE0 and byte <= 0xEF and second and third
+                and second >= 0x80 and second <= 0xBF and third >= 0x80 and third <= 0xBF
+                and not (byte == 0xE0 and second < 0xA0)
+                and not (byte == 0xED and second >= 0xA0) then
+                codePoint = (byte - 0xE0) * 0x1000 + (second - 0x80) * 0x40 + (third - 0x80)
+                size = 3
+            elseif byte >= 0xF0 and byte <= 0xF4 and second and third and fourth
+                and second >= 0x80 and second <= 0xBF and third >= 0x80 and third <= 0xBF
+                and fourth >= 0x80 and fourth <= 0xBF
+                and not (byte == 0xF0 and second < 0x90)
+                and not (byte == 0xF4 and second >= 0x90) then
+                codePoint = (byte - 0xF0) * 0x40000 + (second - 0x80) * 0x1000
+                    + (third - 0x80) * 0x40 + (fourth - 0x80)
+                size = 4
+            end
+            if codePoint == nil then
+                -- Not UTF-8: one replacement character per bad byte, which is
+                -- what the IDE's reader would do with the raw bytes anyway.
+                out[#out + 1] = '\\ufffd'
+                index = index + 1
+            elseif codePoint <= 0xFFFF then
+                out[#out + 1] = string.format('\\u%04x', codePoint)
+                index = index + size
+            else
+                local offset = codePoint - 0x10000
+                out[#out + 1] = string.format(
+                    '\\u%04x\\u%04x',
+                    0xD800 + math.floor(offset / 0x400),
+                    0xDC00 + offset % 0x400
+                )
+                index = index + size
+            end
+        end
+    end
+    out[#out + 1] = '"'
+    return table.concat(out)
+end
+
+--- A number as text: an integer without ".0", the rest as `tostring`.
+local function numberText(value)
+    if value == value and value ~= math.huge and value ~= -math.huge
+        and value == math.floor(value) and value >= -1e15 and value <= 1e15 then
+        return string.format('%d', value)
+    end
+    return tostring(value)
+end
+
+local function newSnapshotContext()
+    return {
+        out = {},
+        size = 0,
+        nodes = 0,
+        seen = {},
+        ids = 0,
+        truncated = false
+    }
+end
+
+local function append(context, text)
+    context.out[#context.out + 1] = text
+    context.size = context.size + #text
+end
+
+--- Every key of `table` with its value, in a stable order: numeric keys
+--- first (ascending), then string keys (alphabetical), then the rest in
+--- `next` order. At most `limit` pairs are collected; `total` is the real
+--- count (capped, so a huge table is not walked to the end twice).
+local function snapshotPairs(source, limit)
+    local numeric, strings, others = {}, {}, {}
+    local total = 0
+    local collected = 0
+    for key, value in next, source do
+        total = total + 1
+        if collected < limit then
+            collected = collected + 1
+            local kind = type(key)
+            if kind == 'number' then
+                numeric[#numeric + 1] = { key, value }
+            elseif kind == 'string' then
+                strings[#strings + 1] = { key, value }
+            else
+                others[#others + 1] = { key, value }
+            end
+        elseif total > 10000 then
+            break
+        end
+    end
+    table.sort(numeric, function(a, b) return a[1] < b[1] end)
+    table.sort(strings, function(a, b) return a[1] < b[1] end)
+    local pairs = {}
+    for _, item in ipairs(numeric) do pairs[#pairs + 1] = item end
+    for _, item in ipairs(strings) do pairs[#pairs + 1] = item end
+    for _, item in ipairs(others) do pairs[#pairs + 1] = item end
+    return pairs, total
+end
+
+--- One value as a JSON object. `depth` is the table nesting level: at the
+--- limit a table is named by its size but its items are not written.
+local function dumpValue(context, value, depth)
+    if context.nodes >= SNAPSHOT_NODES or context.size >= SNAPSHOT_BYTES then
+        context.truncated = true
+        append(context, '{"kind":"truncated"}')
+        return
+    end
+    context.nodes = context.nodes + 1
+
+    local kind = type(value)
+    if value == nil then
+        append(context, '{"kind":"nil"}')
+    elseif kind == 'boolean' then
+        append(context, value and '{"kind":"boolean","value":true}' or '{"kind":"boolean","value":false}')
+    elseif kind == 'number' then
+        append(context, '{"kind":"number","value":' .. jsonQuote(numberText(value)) .. '}')
+    elseif kind == 'string' then
+        local length = #value
+        local text = value
+        local cut = length > SNAPSHOT_STRING
+        if cut then
+            text = value:sub(1, SNAPSHOT_STRING)
+        end
+        append(context, '{"kind":"string","value":' .. jsonQuote(text)
+            .. ',"length":' .. length .. (cut and ',"truncated":true' or '') .. '}')
+    elseif kind == 'table' then
+        local id = context.seen[value]
+        if id ~= nil then
+            -- A cycle or a shared table: a reference to the node written
+            -- before, never a second copy of it.
+            append(context, '{"kind":"ref","id":' .. id .. '}')
+            return
+        end
+        context.ids = context.ids + 1
+        id = context.ids
+        context.seen[value] = id
+        local pairs, total = snapshotPairs(value, SNAPSHOT_ITEMS)
+        if depth >= SNAPSHOT_DEPTH then
+            append(context, '{"kind":"table","id":' .. id .. ',"items":[],"count":'
+                .. total .. ',"truncated":true}')
+            return
+        end
+        append(context, '{"kind":"table","id":' .. id .. ',"items":[')
+        local written = 0
+        for _, pair in ipairs(pairs) do
+            if written > 0 then
+                append(context, ',')
+            end
+            append(context, '{"key":')
+            dumpValue(context, pair[1], depth + 1)
+            append(context, ',"value":')
+            dumpValue(context, pair[2], depth + 1)
+            append(context, '}')
+            written = written + 1
+        end
+        append(context, '],"count":' .. total
+            .. (written < total and ',"truncated":true' or '') .. '}')
+    elseif kind == 'function' then
+        local source = ''
+        if debug and debug.getinfo then
+            local ok, info = pcall(debug.getinfo, value, 'Sn')
+            if ok and info then
+                source = info.source or ''
+                if info.linedefined then
+                    source = source .. ':' .. info.linedefined
+                end
+            end
+        end
+        append(context, '{"kind":"function","source":' .. jsonQuote(source) .. '}')
+    else
+        -- userdata, thread: named by type only. `tostring` may call a
+        -- metamethod, and a snapshot must not run user code.
+        append(context, '{"kind":' .. jsonQuote(kind) .. '}')
+    end
+end
+
+--- The `name = value` pairs of a frame's locals, read once: the same list is
+--- what the function name is looked up in, so the level is not read twice.
+local function readVariables(level)
+    local list = {}
+    local index = 1
+    while index <= 1000 do
+        local ok, name, value = pcall(debug.getlocal, level, index)
+        if not ok or name == nil then
+            break
+        end
+        list[#list + 1] = { name, value }
+        index = index + 1
+    end
+    return list
+end
+
+local function readUpvalues(func)
+    local list = {}
+    if func == nil then
+        return list
+    end
+    local index = 1
+    while index <= 1000 do
+        local ok, name, value = pcall(debug.getupvalue, func, index)
+        if not ok or name == nil then
+            break
+        end
+        list[#list + 1] = { name, value }
+        index = index + 1
+    end
+    return list
+end
+
+local function writeVariables(context, key, list)
+    append(context, '"' .. key .. '":[')
+    for index, pair in ipairs(list) do
+        if index > 1 then
+            append(context, ',')
+        end
+        append(context, '{"name":' .. jsonQuote(pair[1]) .. ',"value":')
+        dumpValue(context, pair[2], 0)
+        append(context, '}')
+    end
+    append(context, ']')
+end
+
+local function isSnapshotService(file)
+    local name = file:match('[^/\\]+$') or file
+    return SNAPSHOT_SERVICE[name] == true
+end
+
+local function snapshotGlobalsTable()
+    if type(_G) == 'table' then
+        return _G
+    end
+    if getfenv then
+        local ok, env = pcall(getfenv, 0)
+        if ok and type(env) == 'table' then
+            return env
+        end
+    end
+    return nil
+end
+
+--- The first field of `table` whose value is `func`, by name.
+local function fieldName(table, func)
+    if type(table) ~= 'table' then
+        return nil
+    end
+    local seen = 0
+    for key, value in next, table do
+        if value == func then
+            local kind = type(key)
+            if kind == 'string' then
+                return key
+            elseif kind == 'number' then
+                return '[' .. tostring(key) .. ']'
+            end
+        end
+        seen = seen + 1
+        if seen >= 256 then
+            break
+        end
+    end
+    return nil
+end
+
+-- The sources the snapshot reads a definition line from, by path.
+local snapshotSources = {}
+
+local function sourceLine(path, number)
+    local cached = snapshotSources[path]
+    if cached == nil then
+        local file = realOpen(path, 'r')
+        if file == nil then
+            snapshotSources[path] = false
+            return nil
+        end
+        local list = {}
+        for line in file:lines() do
+            list[#list + 1] = line
+        end
+        file:close()
+        snapshotSources[path] = list
+        cached = list
+    end
+    if cached == false then
+        return nil
+    end
+    return cached[number]
+end
+
+--- The name a function was declared with, read from its own definition line:
+--- `function Suite:test_x(` / `local function helper(` / `function name(`.
+--- It is the last resort for a function no table holds a reference to.
+local function declaredName(func)
+    if debug == nil or debug.getinfo == nil then
+        return nil
+    end
+    local ok, def = pcall(debug.getinfo, func, 'S')
+    if not ok or def == nil or type(def.source) ~= 'string'
+        or def.source:sub(1, 1) ~= '@' or type(def.linedefined) ~= 'number' then
+        return nil
+    end
+    local line = sourceLine(def.source:sub(2), def.linedefined)
+    if line == nil then
+        return nil
+    end
+    -- A method first: `function Suite:test_x(`; the colon does not match
+    -- the plain form below, so the order is not a matter of luck.
+    local method = line:match('function%s+[%w_%.]+:([%w_]+)%s*%(')
+    if method ~= nil then
+        return method
+    end
+    local named = line:match('function%s+([%w_%.]+)%s*%(')
+    if named ~= nil then
+        return named
+    end
+    -- An anonymous function assigned to a name: `local check = function(v)`.
+    -- The last segment is the name the reader knows it by.
+    local assigned = line:match('([%w_%.]+)%s*=%s*function%s*%(')
+    if assigned ~= nil then
+        return assigned:match('([%w_]+)$') or assigned
+    end
+    return nil
+end
+
+--- The name of a frame's function. `debug.getinfo` leaves it empty when the
+--- function was called by a value rather than by a name — and that is exactly
+--- how LuaUnit calls a case (`instance[methodName](...)`). The name is then
+--- taken from a table that holds the function: the frame's own `self` or a
+--- local table (a method), the globals (a plain function), or the line the
+--- function was declared on.
+local function functionName(info, locals)
+    local name = info.name
+    if name ~= nil and tostring(name) ~= '' then
+        return tostring(name)
+    end
+    local func = info.func
+    if func == nil then
+        return ''
+    end
+    for _, pair in ipairs(locals) do
+        local found = fieldName(pair[2], func)
+        if found ~= nil then
+            return found
+        end
+    end
+    local globals = snapshotGlobalsTable()
+    local found = fieldName(globals, func)
+    if found == nil and globals ~= nil then
+        -- A method of a global class: the function is a field of a field.
+        local seen = 0
+        for _, value in next, globals do
+            if type(value) == 'table' then
+                found = fieldName(value, func)
+                if found ~= nil then
+                    break
+                end
+            end
+            seen = seen + 1
+            if seen >= 128 then
+                break
+            end
+        end
+    end
+    return found or declaredName(func) or ''
+end
+
+--- The frames from the failing one upwards, with their locals and upvalues.
+--- Level 1 is this function and level 2 is the function that threw; C frames
+--- (the xpcall machinery) and the runner's own scripts are skipped.
+local function dumpFrames(context)
+    append(context, '"frames":[')
+    local written = 0
+    local level = 2
+    while level < 200 do
+        local ok, info = pcall(debug.getinfo, level, 'Slnf')
+        if not ok or info == nil then
+            break
+        end
+        local source = tostring(info.source or '')
+        local file = source:sub(1, 1) == '@' and source:sub(2) or ''
+        if info.what ~= 'C' and file ~= '' and not isSnapshotService(file) then
+            -- The variables are read one level above this function; the
+            -- pcall inside the reader does not add a level of its own.
+            local locals = readVariables(level + 1)
+            if written > 0 then
+                append(context, ',')
+            end
+            append(context, '{"file":' .. jsonQuote(file)
+                .. ',"line":' .. (tonumber(info.currentline) or -1)
+                .. ',"name":' .. jsonQuote(functionName(info, locals))
+                .. ',"what":' .. jsonQuote(tostring(info.what or '')) .. ',')
+            writeVariables(context, 'locals', locals)
+            append(context, ',')
+            writeVariables(context, 'upvalues', readUpvalues(info.func))
+            append(context, '}')
+            written = written + 1
+        end
+        level = level + 1
+    end
+    append(context, ']')
+end
+
+--- The globals by name, top level only: a table among them is described by
+--- its size and never expanded.
+local function dumpGlobals(context)
+    append(context, '"globals":[')
+    local env = snapshotGlobalsTable()
+    if env then
+        local pairs, total = snapshotPairs(env, SNAPSHOT_GLOBALS)
+        local written = 0
+        for _, pair in ipairs(pairs) do
+            if written > 0 then
+                append(context, ',')
+            end
+            append(context, '{"name":')
+            dumpValue(context, pair[1], SNAPSHOT_DEPTH)
+            append(context, ',"value":')
+            dumpValue(context, pair[2], SNAPSHOT_DEPTH)
+            append(context, '}')
+            written = written + 1
+        end
+        context.globalsTotal = total
+        context.globalsWritten = written
+    end
+    append(context, ']')
+end
+
+--- The whole snapshot of a failed case as one JSON line.
+local function buildSnapshot(name)
+    if debug == nil or debug.getinfo == nil then
+        return nil
+    end
+    local context = newSnapshotContext()
+    append(context, '{"version":1,"name":' .. jsonQuote(tostring(name or '')) .. ',')
+    local okFrames = pcall(dumpFrames, context)
+    if not okFrames then
+        context.truncated = true
+    end
+    append(context, ',')
+    local okGlobals = pcall(dumpGlobals, context)
+    if not okGlobals then
+        context.truncated = true
+    end
+    append(context, ',"truncated":' .. (context.truncated and 'true' or 'false') .. '}')
+    return table.concat(context.out)
+end
+
+--- Emits the snapshot as a marker block: a begin line, the JSON split into
+--- chunks, and an end line. The IDE joins the chunks back before parsing.
+local function emitSnapshot(name)
+    local text = buildSnapshot(name)
+    if text == nil or text == '' then
+        return
+    end
+    emit(SNAPSHOT_BEGIN_MARK .. tostring(name or ''))
+    local index = 1
+    while index <= #text do
+        emit(SNAPSHOT_CHUNK_MARK .. text:sub(index, index + SNAPSHOT_CHUNK_SIZE - 1))
+        index = index + SNAPSHOT_CHUNK_SIZE
+    end
+    emit(SNAPSHOT_END_MARK)
 end
 
 -- ---------------------------------------------------------------- state
@@ -593,6 +1137,13 @@ local function traced(func)
             return func(table.unpack(args, 1, args.n))
         end, function(err)
             caseTraceback = debug.traceback(tostring(err), 2)
+            -- The snapshot has to be taken here: the handler runs before the
+            -- stack is unwound, and after the xpcall returns there is no state
+            -- left to read. A failure of the snapshot itself must never hide
+            -- the case's own failure.
+            if currentCase ~= nil and options.snapshot ~= 'false' then
+                pcall(emitSnapshot, currentCase)
+            end
             return err
         end))
         if results[1] then

@@ -142,14 +142,9 @@ class TableXValue(v: VariableValue, val frame: EmmyDebugStackFrame) : LuaXValue(
 
                 override fun evaluated(value: XValue) {
                     if (value is TableXValue) {
-                        val cl = XValueChildrenList()
                         children.clear()
                         children.addAll(value.children)
-                        children.forEach {
-                            it.parent = this@TableXValue
-                            cl.add(it.name, it)
-                        }
-                        node.addChildren(cl, true)
+                        addChildren(node)
                     }
                     else { // todo: table is nil?
                         node.setErrorMessage("nil")
@@ -158,7 +153,20 @@ class TableXValue(v: VariableValue, val frame: EmmyDebugStackFrame) : LuaXValue(
 
             }, 2)
         }
-        else super.computeChildren(node)
+        else {
+            // No process to evaluate against: the table came with its items
+            // already serialized (a LuaUnit snapshot), so they are the answer.
+            addChildren(node)
+        }
+    }
+
+    private fun addChildren(node: XCompositeNode) {
+        val cl = XValueChildrenList()
+        children.forEach {
+            it.parent = this
+            cl.add(it.name, it)
+        }
+        node.addChildren(cl, true)
     }
 
     private val evalExpr: String

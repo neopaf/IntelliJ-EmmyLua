@@ -34,6 +34,9 @@ object LuaUnitProtocol {
     const val SKIP = "@@EMLUA_LUAUNIT_SKIP@@"
     const val EXPECTED = "@@EMLUA_LUAUNIT_EXPECTED@@"
     const val ACTUAL = "@@EMLUA_LUAUNIT_ACTUAL@@"
+    const val SNAPSHOT_BEGIN = "@@EMLUA_LUAUNIT_SNAPSHOT_BEGIN@@"
+    const val SNAPSHOT_CHUNK = "@@EMLUA_LUAUNIT_SNAPSHOT_CHUNK@@"
+    const val SNAPSHOT_END = "@@EMLUA_LUAUNIT_SNAPSHOT_END@@"
 
     /** A failure record. */
     data class Failure(
@@ -55,6 +58,16 @@ object LuaUnitProtocol {
         data class CaseSkipped(val reason: String) : Event()
         data class Fixture(val file: String) : Event()
         data class Finished(val done: Done) : Event()
+
+        /**
+         * The state of a failed case, sent as a block: a begin line with the
+         * case name, the JSON split into chunks, and an end line. The chunks
+         * are reassembled before the JSON is parsed (see
+         * [LuaUnitSuiteProcessHandler.acceptLine]).
+         */
+        data class SnapshotStarted(val name: String) : Event()
+        data class SnapshotChunk(val text: String) : Event()
+        object SnapshotFinished : Event()
     }
 
     fun parseLine(line: String): Event? {
@@ -63,6 +76,11 @@ object LuaUnitProtocol {
             line.startsWith(BODY) -> Event.BodyStarted(line.substring(BODY.length).trim())
             line.startsWith(SKIP) -> Event.CaseSkipped(line.substring(SKIP.length).trim())
             line.startsWith(FILE) -> Event.Fixture(line.substring(FILE.length).trim())
+            line.startsWith(SNAPSHOT_BEGIN) ->
+                Event.SnapshotStarted(line.substring(SNAPSHOT_BEGIN.length).trim())
+            line.startsWith(SNAPSHOT_CHUNK) ->
+                Event.SnapshotChunk(line.substring(SNAPSHOT_CHUNK.length))
+            line.startsWith(SNAPSHOT_END) -> Event.SnapshotFinished
             line.startsWith(FAIL) -> Json.decodeFailure(line.substring(FAIL.length))
                 ?.let { Event.CaseFailed(it) }
             line.startsWith(DONE) -> Json.decodeDone(line.substring(DONE.length))

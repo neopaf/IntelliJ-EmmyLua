@@ -1081,7 +1081,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         }
 
         /**
-         * The same for a file given by its [VirtualFile]: the call-stack steps
+         * The same for a file given by its [VirtualFile]: the hints
          * ask for the line's only failure without walking the PSI themselves.
          */
         fun failuresAt(

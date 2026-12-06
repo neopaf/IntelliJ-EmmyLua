@@ -16,6 +16,7 @@
 
 package com.tang.intellij.lua.debugger.emmy
 
+import com.intellij.openapi.project.Project
 import com.intellij.ui.ColoredTextContainer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.xdebugger.XSourcePosition
@@ -26,12 +27,45 @@ import com.intellij.xdebugger.impl.XSourcePositionImpl
 import com.tang.intellij.lua.debugger.emmy.value.LuaXValue
 import com.tang.intellij.lua.psi.LuaFileUtil
 
-class EmmyDebugStackFrame(val data: Stack, val process: EmmyDebugProcessBase) : XStackFrame() {
+/**
+ * @param process the live Emmy process of the frame, or null for a frame that
+ * comes from a captured state (a LuaUnit snapshot): such a frame has nothing
+ * to step or evaluate, only the values that were serialized with it.
+ * @param project the project the frame's file is opened in; it defaults to the
+ * process's own, and is given explicitly when there is no process.
+ */
+class EmmyDebugStackFrame @JvmOverloads constructor(
+    val data: Stack,
+    val process: EmmyDebugProcessBase?,
+    private val project: Project? = process?.session?.project
+) : XStackFrame() {
     private val values = XValueChildrenList()
     private var evaluator: EmmyEvaluator? = null
-    private val sourcePosition by lazy {
-        val file = LuaFileUtil.findFile(process.session.project, data.file)
-        if (file == null) null else XSourcePositionImpl.create(file, data.line - 1)
+    /** The position once it is known: a miss is not remembered — a file that
+     *  is not in the VFS yet (a run that never opened it) becomes available
+     *  after the refresh below, and the next click must find it. */
+    @Volatile
+    private var knownPosition: XSourcePosition? = null
+
+    private fun computeSourcePosition(): XSourcePosition? {
+        val project = project ?: return null
+        if (data.file.isEmpty()) return null
+        // An absolute path (a LuaUnit snapshot names files that way) is a
+        // file system lookup, not an index query: resolving it through the
+        // file index would be a slow operation on the EDT.
+        val absolute = data.file.startsWith("/") || data.file.contains("\\")
+        var file = if (absolute) {
+            com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath(data.file)
+        } else {
+            LuaFileUtil.findFile(project, data.file)
+        }
+        if (file == null && absolute) {
+            // A snapshot names a file the IDE may not have seen yet: refresh
+            // the path instead of reporting a frame without a position.
+            file = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
+                .refreshAndFindFileByPath(data.file)
+        }
+        return if (file == null) null else XSourcePositionImpl.create(file, data.line - 1)
     }
 
     init {
@@ -44,12 +78,31 @@ class EmmyDebugStackFrame(val data: Stack, val process: EmmyDebugProcessBase) : 
     }
 
     override fun getEvaluator(): EmmyEvaluator? {
+        // A captured state has no process to ask: without it there is no
+        // evaluation, and the variables are the serialized ones.
+        val process = process ?: return null
         if (evaluator == null)
             evaluator = EmmyEvaluator(this, process)
         return evaluator
     }
 
     override fun customizePresentation(component: ColoredTextContainer) {
+        if (data.file.isEmpty()) {
+            // A frame of a captured state that belongs to no file (the
+            // globals of a LuaUnit snapshot).
+            component.append(data.functionName, SimpleTextAttributes.REGULAR_ATTRIBUTES)
+            return
+        }
+        if (process == null) {
+            // A captured frame: the reader looks for the function name, so it
+            // goes first and the file is only a short hint (a full absolute
+            // path would push the name out of the narrow Frames list).
+            val name = data.functionName.ifEmpty { "<anonymous>" }
+            val file = data.file.substringAfterLast('/').substringAfterLast('\\')
+            component.append(name, SimpleTextAttributes.REGULAR_ATTRIBUTES)
+            component.append("  $file:${data.line}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+            return
+        }
         component.append("${data.file}:${data.functionName}:${data.line}", SimpleTextAttributes.REGULAR_ATTRIBUTES)
     }
 
@@ -62,6 +115,9 @@ class EmmyDebugStackFrame(val data: Stack, val process: EmmyDebugProcessBase) : 
     }
 
     override fun getSourcePosition(): XSourcePosition? {
-        return sourcePosition
+        knownPosition?.let { return it }
+        val position = computeSourcePosition() ?: return null
+        knownPosition = position
+        return position
     }
 }

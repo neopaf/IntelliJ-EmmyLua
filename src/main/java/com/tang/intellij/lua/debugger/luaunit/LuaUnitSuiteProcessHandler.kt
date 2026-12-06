@@ -114,6 +114,14 @@ class LuaUnitOutputConverter(
     private var pendingSkip: String? = null
 
     /**
+     * The snapshot of the case being read: its name and the JSON chunks from
+     * the begin marker to the end marker. The runner sends the state of a case
+     * before its failure, so this is the case that is about to finish.
+     */
+    private var snapshotName: String? = null
+    private var snapshotText: StringBuilder? = null
+
+    /**
      * The files the current case opened (`at fixture(...)`). They are kept
      * until the case finishes, so they are printed under the final status:
      * under "PASSED" for a green case, at the end of the trace for a red one —
@@ -209,6 +217,22 @@ class LuaUnitOutputConverter(
             is LuaUnitProtocol.Event.CaseSkipped -> {
                 // luaunit.skip("reason"): the case is ignored, not failed.
                 pendingSkip = event.reason
+            }
+            is LuaUnitProtocol.Event.SnapshotStarted -> {
+                snapshotName = event.name
+                snapshotText = StringBuilder()
+            }
+            is LuaUnitProtocol.Event.SnapshotChunk -> {
+                snapshotText?.append(event.text)
+            }
+            is LuaUnitProtocol.Event.SnapshotFinished -> {
+                val json = snapshotText?.toString()
+                val name = snapshotName
+                snapshotName = null
+                snapshotText = null
+                if (!json.isNullOrEmpty() && !name.isNullOrEmpty()) {
+                    console.onSnapshot(suite, name, json)
+                }
             }
             is LuaUnitProtocol.Event.Finished -> {
                 log.info("suite ${suite.key}: DONE cases=${event.done.cases.size} failed=${event.done.failed}")
