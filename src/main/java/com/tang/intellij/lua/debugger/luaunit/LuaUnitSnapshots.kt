@@ -76,7 +76,53 @@ class LuaUnitSnapshots(private val project: Project) :
         var fallback: String = ""
         var baseDir: String = ""
         var json: String = ""
+        /** The raw output of the case, chunk by chunk with its stream, as JSON. */
+        var output: String = ""
+        /** The failure of the case in the shape every console prints it: the
+         * message, then the traceback the state carries (only the frames for
+         * a comparison, the whole trace otherwise). */
+        var failMessage: String = ""
+        var failExpected: String? = null
+        var failActual: String? = null
+        var failTrace: String? = null
+        var failError: Boolean = false
+        /** The fixture the expected value was read from, when it is known. */
+        var failFixturePath: String = ""
         var time: Long = 0L
+    }
+
+    /** Everything the consoles show about one case: its raw output and its
+     * failure. One model behind the run's tree, the restored tab and the
+     * state window, so the three render the same text. */
+    class CaseLog {
+        var chunks: List<Pair<String, Boolean>> = emptyList()
+        var message: String = ""
+        var expected: String? = null
+        var actual: String? = null
+        /** The trace the failure's state carries: only the frames for a
+         * comparison, the whole trace otherwise. */
+        var trace: String? = null
+        var error: Boolean = false
+        /** The fixture the expected value was read from, when it is known. */
+        var fixturePath: String? = null
+
+        val isComparison: Boolean get() = expected != null && actual != null
+
+        /** The block a comparison shows instead of a raw trace: the two
+         * values, then the frames of the traceback. */
+        fun valuesText(): String? {
+            if (!isComparison) {
+                return trace
+            }
+            return buildString {
+                append("expected: ").append(expected)
+                append('\n')
+                append("actual: ").append(actual)
+                if (!trace.isNullOrBlank()) {
+                    append('\n').append(trace)
+                }
+            }
+        }
     }
 
     private val log = com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
@@ -146,9 +192,217 @@ class LuaUnitSnapshots(private val project: Project) :
                 it.fallback = fallback
                 it.baseDir = baseDir.orEmpty()
                 it.json = json
+                val chunks = caseOutputChunks(caseName)
+                it.output = encodeOutput(chunks)
+                it.failMessage = ""
+                it.failExpected = null
+                it.failActual = null
+                it.failTrace = null
+                it.failError = false
+                it.failFixturePath = ""
+                log.info("state output saved: ${chunks.sumOf { it.first.length }} chars for '$caseName'")
                 it.time = System.currentTimeMillis()
             })
             trim()
+        }
+    }
+
+    /** The output the run holds for [caseName], if any. */
+    private fun caseOutputChunks(caseName: String): List<Pair<String, Boolean>> {
+        val console = LuaUnitTestConsole.consoleForProject(project) ?: return emptyList()
+        return runCatching { console.caseOutput(caseName) }.getOrDefault(emptyList())
+    }
+
+    /** Shows the whole case log in the tab's console: output, failure, diff. */
+    private fun fillConsole(session: XDebugSession) {
+        val view = session.consoleView as? com.intellij.execution.impl.ConsoleViewImpl ?: return
+        view.clear()
+        val log = currentCaseLog() ?: return
+        val hasFailure = log.isComparison || log.message.isNotEmpty() || !log.trace.isNullOrEmpty()
+        // The failure is printed by the platform's own state, which starts
+        // with a newline of its own — the last dangling newline of the log is
+        // left to it, the way the node writer of the run does (see
+        // [LuaUnitTestConsole.printTo]).
+        log.chunks.forEachIndexed { index, chunk ->
+            var text = chunk.first
+            if (hasFailure && index == log.chunks.lastIndex && text.endsWith("\n")) {
+                text = text.removeSuffix("\n")
+            }
+            view.print(text, contentType(chunk.second))
+        }
+        if (!hasFailure) {
+            return
+        }
+        val printer = ConsolePrinter(view)
+        if (log.isComparison) {
+            // The same state the run's node carries: the same link, the same
+            // blank line after it, the same newline in front of the trace.
+            com.intellij.execution.testframework.sm.runner.states.TestComparisonFailedState(
+                log.message,
+                log.valuesText().orEmpty(),
+                log.actual.orEmpty(),
+                log.expected.orEmpty(),
+                false,
+                null,
+                log.fixturePath
+            ).printOn(printer)
+        } else {
+            com.intellij.execution.testframework.sm.runner.states.TestFailedState(
+                log.message,
+                log.trace
+            ).printOn(printer)
+        }
+    }
+
+    /** The [com.intellij.execution.testframework.Printer] over the state
+     *  window's console: everything the platform's failure states print. */
+    private class ConsolePrinter(
+        private val view: com.intellij.execution.impl.ConsoleViewImpl
+    ) : com.intellij.execution.testframework.Printer {
+        override fun print(
+            text: String,
+            contentType: com.intellij.execution.ui.ConsoleViewContentType
+        ) {
+            view.print(text, contentType)
+        }
+
+        override fun printHyperlink(
+            text: String,
+            info: com.intellij.execution.filters.HyperlinkInfo
+        ) {
+            view.printHyperlink(text, info)
+        }
+
+        override fun printWithAnsiColoring(text: String, key: com.intellij.openapi.util.Key<*>) {
+            view.print(
+                text,
+                if (key == com.intellij.execution.process.ProcessOutputTypes.STDERR) {
+                    com.intellij.execution.ui.ConsoleViewContentType.ERROR_OUTPUT
+                } else {
+                    com.intellij.execution.ui.ConsoleViewContentType.NORMAL_OUTPUT
+                }
+            )
+        }
+
+        override fun mark() = Unit
+
+        override fun onNewAvailable(printable: com.intellij.execution.testframework.Printable) = Unit
+    }
+
+    private fun contentType(error: Boolean): com.intellij.execution.ui.ConsoleViewContentType =
+        if (error) {
+            com.intellij.execution.ui.ConsoleViewContentType.ERROR_OUTPUT
+        } else {
+            com.intellij.execution.ui.ConsoleViewContentType.NORMAL_OUTPUT
+        }
+
+    /** The output of a case, as persisted with its snapshot. */
+    private fun encodeOutput(chunks: List<Pair<String, Boolean>>): String {
+        if (chunks.isEmpty()) {
+            return ""
+        }
+        var total = 0
+        val array = com.google.gson.JsonArray()
+        for ((text, error) in chunks) {
+            if (total > MAX_OUTPUT_CHARS) {
+                break
+            }
+            total += text.length
+            val item = com.google.gson.JsonObject()
+            item.addProperty("t", text)
+            item.addProperty("e", error)
+            array.add(item)
+        }
+        return array.toString()
+    }
+
+    /**
+     * Saves the failure of a case in the shape every console prints it: the
+     * same fields feed the node of a restored tab and the state window, so
+     * the three views cannot drift apart.
+     */
+    fun saveCaseLog(
+        caseName: String,
+        message: String,
+        expected: String?,
+        actual: String?,
+        trace: String?,
+        error: Boolean,
+        fixturePath: String?
+    ) {
+        synchronized(lock) {
+            for (entry in state.cases) {
+                if (entry.caseName != caseName &&
+                    !entry.caseName.endsWith(".$caseName") &&
+                    !caseName.endsWith(".${entry.caseName}")
+                ) {
+                    continue
+                }
+                entry.failMessage = message
+                entry.failExpected = expected
+                entry.failActual = actual
+                entry.failTrace = trace
+                entry.failError = error
+                entry.failFixturePath = fixturePath.orEmpty()
+            }
+        }
+        log.info(
+            "state failure saved: '$caseName' message=${message.length} trace=${trace?.length ?: 0}"
+        )
+    }
+
+    /** The saved log of a case, by the key the run index uses. */
+    fun caseLogOf(file: String, caseName: String): CaseLog? {
+        val entry = outputEntryOf(file, caseName) ?: return null
+        return logOf(entry)
+    }
+
+    private fun logOf(entry: Entry): CaseLog = CaseLog().apply {
+        chunks = decodeOutput(entry.output)
+        message = entry.failMessage
+        expected = entry.failExpected
+        actual = entry.failActual
+        trace = entry.failTrace
+        error = entry.failError
+        fixturePath = entry.failFixturePath.ifEmpty { null }
+    }
+
+    /** The log of the case the window shows now: the snapshot's, or the live
+     * run's output when the case has no snapshot yet. */
+    fun currentCaseLog(): CaseLog? {
+        entryOf(keyOf(currentFile, currentCaseName))?.let { return logOf(it) }
+        val console = LuaUnitTestConsole.consoleForProject(project) ?: return null
+        val chunks = runCatching { console.caseOutput(currentCaseName) }
+            .getOrDefault(emptyList())
+        if (chunks.isEmpty()) {
+            return null
+        }
+        return CaseLog().apply { this.chunks = chunks }
+    }
+
+    private fun decodeOutput(json: String): List<Pair<String, Boolean>> {
+        if (json.isEmpty()) {
+            return emptyList()
+        }
+        return runCatching {
+            com.google.gson.JsonParser().parse(json).asJsonArray.map {
+                val item = it.asJsonObject
+                item.get("t").asString to item.get("e").asBoolean
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun outputEntryOf(file: String, caseName: String): Entry? {
+        entryOf(keyOf(file, caseName))?.let { return it }
+        // The key did not match: the file of the snapshot may differ from the
+        // record's (a different case of a data table, a moved suite). The
+        // case name alone is exact enough for the console of one run.
+        return synchronized(lock) {
+            state.cases.firstOrNull {
+                it.caseName == caseName ||
+                    it.caseName.endsWith(".$caseName") ||
+                    caseName.endsWith(".${it.caseName}")
+            }
         }
     }
 
@@ -229,7 +483,12 @@ class LuaUnitSnapshots(private val project: Project) :
                 }
             )
             session = started
-            descriptor = started.runContentDescriptor
+            // The newer platform is in split debugger mode: the deprecated
+            // `runContentDescriptor` does not return there — it throws. The
+            // contents are matched by name instead, on every platform.
+            descriptor = (runCatching { started.runContentDescriptor }.getOrNull()
+                ?: com.intellij.execution.ui.RunContentManager.getInstance(project)
+                    .allDescriptors.firstOrNull { it.displayName == started.sessionName })
                 ?: com.intellij.execution.ui.RunContentManager.getInstance(project)
                     .allDescriptors.lastOrNull()
             started.setPauseActionSupported(false)
@@ -260,16 +519,15 @@ class LuaUnitSnapshots(private val project: Project) :
             if (project.isDisposed) {
                 return@invokeLater
             }
+            // The tab is reused for the next case: its console follows the
+            // case the window shows now, not the one it was created for.
+            fillConsole(session)
             val descriptor = descriptorOf(session)
             if (descriptor != null) {
                 hookFramesList(descriptor)
                 hideEvaluateField(session)
                 hideThreadsChooser(session)
                 renameTab(descriptor, snapshot.caseName)
-                // The window is about the state only: the empty console the
-                // platform adds to every debug tab is removed, so the one
-                // content left is the frames and variables view.
-                hideConsole(descriptor)
             }
             val caseKey = keyOf(currentFile, currentCaseName)
             val record = LuaUnitRunIndex.getInstance(project).caseByKey(caseKey)
@@ -292,27 +550,24 @@ class LuaUnitSnapshots(private val project: Project) :
                     com.intellij.execution.executors.DefaultDebugExecutor.getDebugExecutorInstance(),
                     descriptor
                 )
-                // The platform titles the window with the executor's name on
-                // every activation: the state's own title goes last.
-                renameFramesContent(descriptor)
                 watchTabClose(descriptor)
                 stripRunActionsOfWindow(descriptor)
             }
-            // The tab of a session that has just been created is laid out
-            // later in the same EDT queue: the view is selected once more on
-            // the next tick, when its content exists.
-            val impl = session as? XDebugSessionImpl
-            if (impl != null) {
-                com.intellij.xdebugger.impl.ui.XDebugSessionTab.showFramesView(impl)
-                com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
-                    if (!project.isDisposed) {
-                        com.intellij.xdebugger.impl.ui.XDebugSessionTab.showFramesView(impl)
-                        hideEvaluateField(session)
-                        descriptor?.let {
-                            renameFramesContent(it)
-                            stripRunActionsOfWindow(it)
-                        }
+            // The frames content is the window's subject: select it here and
+            // keep selecting for a while — on a fresh session the tab is laid
+            // out later, and the platform's own selection (the console, on the
+            // newer platform) lands after that.
+            runCatching { selectFrames(session) }
+                .onFailure { log.warn("state frames not selected: ${it.message}", it) }
+            com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+                if (!project.isDisposed) {
+                    runCatching { selectFrames(session) }
+                        .onFailure { log.warn("state frames not selected: ${it.message}", it) }
+                    hideEvaluateField(session)
+                    descriptorOf(session)?.let {
+                        stripRunActionsOfWindow(it)
                     }
+                    selectFramesLater(session)
                 }
             }
         }
@@ -328,9 +583,12 @@ class LuaUnitSnapshots(private val project: Project) :
      */
     private fun descriptorOf(session: XDebugSession): com.intellij.execution.ui.RunContentDescriptor? {
         val all = com.intellij.execution.ui.RunContentManager.getInstance(project).allDescriptors
-        return descriptor?.takeIf { candidate -> all.any { it === candidate } }
-            ?: session.runContentDescriptor
-            ?: all.firstOrNull { it.displayName == session.sessionName }
+        descriptor?.takeIf { candidate -> all.any { it === candidate } }?.let { return it }
+        // Split debugger mode: the deprecated getter throws instead of
+        // returning — guard it and fall back to the content found by name.
+        runCatching { session.runContentDescriptor }.getOrNull()
+            ?.takeIf { found -> all.any { it === found } }?.let { return it }
+        return all.firstOrNull { it.displayName == session.sessionName }
     }
 
     private fun renameTab(descriptor: com.intellij.execution.ui.RunContentDescriptor, caseName: String) {
@@ -485,54 +743,66 @@ class LuaUnitSnapshots(private val project: Project) :
     }
 
     /**
-     * The inner tab of the window says what it shows: a captured state has a
-     * stack of frames and the variables of the shown frame, no threads.
+     * Selects the frames content of the state window: the stack is what the
+     * window is about, no matter which content (the console, on the newer
+     * platform) the platform selects by default.
      */
-    private fun renameFramesContent(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
-        val layout = descriptor.runnerLayoutUi ?: return
-        var found = false
-        for (content in layout.contentManager.contents) {
-            if (findFramesList(content.component) == null) {
-                continue
+    /** Returns true once the frames content is the selected one. */
+    private fun selectFrames(session: XDebugSession): Boolean {
+        val descriptor = descriptorOf(session) ?: return false
+        val layout = descriptor.runnerLayoutUi
+        var manager = layout?.contentManager
+        // On the newer platform the layout of the descriptor is a shell: the
+        // contents live in the `RunnerContentUi` the layout keeps in a field.
+        if (manager == null || manager.contents.isEmpty()) {
+            val impl = layout as? com.intellij.execution.ui.layout.impl.RunnerLayoutUiImpl
+            val ui = impl?.let {
+                runCatching {
+                    fieldOf(it, "myContentUI")
+                        as? com.intellij.execution.ui.layout.impl.RunnerContentUi
+                }.getOrNull()
             }
-            found = true
-            content.tabName = FRAMES_CONTENT_NAME
-            content.displayName = FRAMES_CONTENT_NAME
-            // The tab of the grid keeps its own name (the default of the
-            // layout, "Threads & Variables"): it is what the tab paints.
-            val tab = tabOf(layout, content)
-            if (tab == null) {
-                continue
-            }
-            runCatching { layout.defaults.initTabDefaults(tab.defaultIndex, FRAMES_CONTENT_NAME, null) }
-            // The tab itself keeps its own text: the name of the grid's
-            // default is what paints it until the tab is laid out again.
-            runCatching {
-                val tabs = (fieldOf(layout, "myContentUI")
-                    as? com.intellij.execution.ui.layout.impl.RunnerContentUi)?.tabs
-                for (info in tabs?.tabs.orEmpty()) {
-                    if (info.`object` === tab) {
-                        info.setText(FRAMES_CONTENT_NAME)
-                    }
-                }
-            }
-
+            manager = ui?.contentManager ?: manager
         }
-        if (!found) {
-            return
+        if (manager == null) {
+            return false
         }
+        val frames = manager.contents.firstOrNull { findFramesList(it.component) != null }
+            ?: manager.contents.firstOrNull {
+                it.component !is com.intellij.execution.ui.ExecutionConsole
+            }
+            ?: return false
+        if (frames.isSelected) {
+            return true
+        }
+        manager.setSelectedContent(frames)
+        log.info("state frames content: '${frames.displayName}' selected")
+        // Success: the reader owns the tab from here on — no more retries,
+        // or an attempt would take the console back from under their click.
+        return true
     }
 
-    /** The tab of the grid that holds [content]. */
-    private fun tabOf(
-        layout: com.intellij.execution.ui.RunnerLayoutUi,
-        content: com.intellij.ui.content.Content
-    ): com.intellij.execution.ui.layout.impl.TabImpl? {
-        val ui = layout as? com.intellij.execution.ui.layout.impl.RunnerLayoutUiImpl ?: return null
-        return runCatching {
-            (fieldOf(ui, "myContentUI") as? com.intellij.execution.ui.layout.impl.RunnerContentUi)
-                ?.getStateFor(content)?.tab as? com.intellij.execution.ui.layout.impl.TabImpl
-        }.getOrNull()
+    /** The content of a fresh session builds with a delay: keep selecting. */
+    private fun selectFramesLater(session: XDebugSession, attempt: Int = 0) {
+        if (project.isDisposed || attempt > 6) {
+            return
+        }
+        val app = com.intellij.openapi.application.ApplicationManager.getApplication()
+        com.intellij.util.concurrency.AppExecutorUtil.getAppScheduledExecutorService()
+            .schedule({
+                app.invokeLater {
+                    if (project.isDisposed) {
+                        return@invokeLater
+                    }
+                    val done = runCatching { selectFrames(session) }
+                        .onFailure { log.warn("state frames not selected: ${it.message}", it) }
+                        .getOrDefault(false)
+                    if (done) {
+                        return@invokeLater
+                    }
+                    selectFramesLater(session, attempt + 1)
+                }
+            }, 150, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     /**
@@ -569,15 +839,6 @@ class LuaUnitSnapshots(private val project: Project) :
                 removeRunActions(child)
             }
         }
-    }
-
-    /** Removes the console content of the debug tab: no process, no log. */
-    private fun hideConsole(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
-        val layout = descriptor.runnerLayoutUi ?: return
-        val content = layout.contentManager.contents.firstOrNull {
-            it.component is com.intellij.execution.ui.ConsoleView
-        } ?: return
-        layout.removeContent(content, true)
     }
 
     /**
@@ -790,6 +1051,39 @@ class LuaUnitSnapshots(private val project: Project) :
     private fun keyOf(file: String, caseName: String): String =
         LuaUnitRunIndex.canonical(file) + "\u0000" + caseName
 
+    /**
+     * The output of the last LuaUnit run, as the console of its tab holds it.
+     * The state window prints the same text into its own console, so the case
+     * a failure opens comes with the log that explains it.
+     */
+    /**
+     * The text of the run console itself: the output of the node selected in
+     * its tree. A fallback for the case log when the case name does not match.
+     */
+    fun runConsoleText(): String {
+        val console = LuaUnitTestConsole.consoleForProject(project) ?: return ""
+        val view = runCatching { console.consoleView }.getOrNull() ?: return ""
+        val impl = (view as? com.intellij.execution.testframework.ui.BaseTestsOutputConsoleView)
+            ?.console as? com.intellij.execution.impl.ConsoleViewImpl ?: return ""
+        val app = com.intellij.openapi.application.ApplicationManager.getApplication()
+        return runCatching {
+            var text = ""
+            val read = Runnable {
+                impl.flushDeferredText()
+                text = impl.text
+            }
+            if (app.isDispatchThread) read.run() else app.invokeAndWait(read)
+            text
+        }.getOrDefault("")
+    }
+
+    fun runCaseOutput(): List<Pair<String, Boolean>> {
+        val console = LuaUnitTestConsole.consoleForProject(project) ?: return emptyList()
+        val chunks = console.caseOutput(currentCaseName)
+        log.info("state console: case '${currentCaseName}' ${chunks.sumOf { it.first.length }} chars")
+        return chunks
+    }
+
     override fun getState(): State = synchronized(lock) { state }
 
     override fun loadState(state: State) {
@@ -812,10 +1106,12 @@ class LuaUnitSnapshots(private val project: Project) :
     }
 
     companion object {
+        /** How much of one case's output the state keeps. */
+        private const val MAX_OUTPUT_CHARS = 200_000
+
         private const val SESSION_NAME = "LuaUnit: state at failure"
 
         /** The name of the frames tab of the state window. */
-        private const val FRAMES_CONTENT_NAME = "Stack & Variables"
 
 
 
