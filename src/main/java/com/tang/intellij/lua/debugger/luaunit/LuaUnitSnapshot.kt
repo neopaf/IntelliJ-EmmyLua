@@ -32,8 +32,20 @@ class LuaUnitSnapshot(
     val globals: List<Variable>,
     val truncated: Boolean,
     /** Every table written, by its id: what a [Value.Ref] points at. */
-    val tables: Map<Int, Value.Table>
+    val tables: Map<Int, Value.Table>,
+    /** What the case is: its function, its data row's id and description. */
+    val test: TestDefinition?
 ) {
+
+    /** The definition of the failed case, as the runner saw it. */
+    class TestDefinition(
+        val function: String,
+        val id: String,
+        val desc: String,
+        /** Where the case is declared: the line a click on the "test" frame opens. */
+        val file: String,
+        val line: Int
+    )
 
     /** One Lua stack frame: the failing function and the ones above it. */
     class Frame(
@@ -106,12 +118,22 @@ class LuaUnitSnapshot(
             val globals = (rootFields["globals"] as? LuaUnitJson.Value.Arr)
                 ?.items?.mapNotNull { variable(it, tables) }
                 .orEmpty()
+            val test = (rootFields["test"] as? LuaUnitJson.Value.Obj)?.fields?.let { fields ->
+                TestDefinition(
+                    function = (fields["function"] as? LuaUnitJson.Value.Str)?.value.orEmpty(),
+                    id = (fields["id"] as? LuaUnitJson.Value.Str)?.value.orEmpty(),
+                    desc = (fields["desc"] as? LuaUnitJson.Value.Str)?.value.orEmpty(),
+                    file = absolute((fields["file"] as? LuaUnitJson.Value.Str)?.value.orEmpty(), baseDir),
+                    line = number(fields["line"])
+                )
+            }
             return LuaUnitSnapshot(
                 caseName = (rootFields["name"] as? LuaUnitJson.Value.Str)?.value.orEmpty(),
                 frames = frames,
                 globals = globals,
                 truncated = (rootFields["truncated"] as? LuaUnitJson.Value.Bool)?.value == true,
-                tables = tables
+                tables = tables,
+                test = test
             )
         }
 

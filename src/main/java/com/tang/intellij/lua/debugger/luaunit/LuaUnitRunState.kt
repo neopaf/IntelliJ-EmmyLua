@@ -62,14 +62,19 @@ class LuaUnitRunState(
         // The group notifies only when every suite process is done.
         prepared.view.attachToProcess(group)
         group.startNotify()
+        val toolbar = arrayOf(
+            // The state of the selected case comes first, right after
+            // "Stop": it is the first thing the reader reaches for on a
+            // red line, and a narrow toolbar hides its tail in "more".
+            LuaUnitShowStateAction(prepared.console),
+            prepared.console.rerunFailedAction(),
+            LuaUnitDebugFailedAction(configuration, prepared.console)
+        )
         return LuaUnitExecutionResult(
             prepared.view, group,
             // The toolbar of the run's tab: rerunning and debugging the failed
             // cases again is what a user reaches for right after a red run.
-            arrayOf(
-                prepared.console.rerunFailedAction(),
-                LuaUnitDebugFailedAction(configuration, prepared.console)
-            )
+            toolbar
         )
     }
 
@@ -83,12 +88,9 @@ class LuaUnitRunState(
     fun prepare(): Prepared {
         val project = configuration.project
         FileDocumentManager.getInstance().saveAllDocuments()
-
-        // A new run replaces the captured states of the previous one whole: a
-        // case that fails again gets a new snapshot, a case that passes would
-        // otherwise keep showing the state of its last failure. A restored tab
-        // does not go through prepare, so it keeps its states.
-        LuaUnitSnapshots.getInstance(project).reset()
+        // The state window belongs to the previous run: a new run — Run or
+        // Debug — replaces it, exactly as it replaces the states.
+        LuaUnitSnapshots.getInstance(project).closeWindow()
 
         // No modal progress dialog: the discovery is quick and the suites'
         // processes make the real progress visible in the console tree.
