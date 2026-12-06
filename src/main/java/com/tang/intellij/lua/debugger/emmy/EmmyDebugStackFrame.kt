@@ -37,7 +37,11 @@ import com.tang.intellij.lua.psi.LuaFileUtil
 class EmmyDebugStackFrame @JvmOverloads constructor(
     val data: Stack,
     val process: EmmyDebugProcessBase?,
-    private val project: Project? = process?.session?.project
+    /** The project the frame's file is opened in; it defaults to the
+     *  process's own, and is given explicitly when there is no process (a
+     *  LuaUnit snapshot). Read by the values of the frame: their source links
+     *  navigate in this project. */
+    val project: Project? = process?.session?.project
 ) : XStackFrame() {
     private val values = XValueChildrenList()
     private var evaluator: EmmyEvaluator? = null

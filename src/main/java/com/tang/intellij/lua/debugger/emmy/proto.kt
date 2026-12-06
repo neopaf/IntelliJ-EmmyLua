@@ -112,7 +112,12 @@ class VariableValue(val name: String,
                      *  place: a function's `debug.getinfo` position, a place the
                      *  "Jump to Source" action of the debugger tree opens. */
                     val sourceFile: String? = null,
-                    val sourceLine: Int = 0) {
+                    val sourceLine: Int = 0,
+                    /** The source text [`sourceFile`] names, when the plain value
+                     *  text is hidden because the same text is the row's source
+                     *  link instead: what the link shows (see
+                     *  [com.tang.intellij.lua.debugger.emmy.value.LuaXValue.addSourceJumpLink]). */
+                    val sourceLinkText: String? = null) {
     val nameTypeValue: LuaValueType get() {
         return LuaValueType.values().find { it.ordinal == nameType } ?: LuaValueType.TSTRING
     }
