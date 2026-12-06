@@ -70,6 +70,21 @@ class LuaUnitSnapshotProcess(
         }
     }
 
+    /**
+     * The console of the state window repeats the output of the run: the
+     * platform builds the console of a debug tab from this method, and the
+     * log of the run is what explains the state of the failed case.
+     */
+    override fun createConsole(): com.intellij.execution.ui.ExecutionConsole {
+        // The content is filled when a case is shown ([LuaUnitSnapshots.fillConsole]):
+        // the tab is reused, and every click reprints the console for its case.
+        val view = com.intellij.execution.impl.ConsoleViewImpl(session.project, false)
+        // The case output carries `file:line` references: the same filter the
+        // run's console uses turns them into links that open the file.
+        view.addMessageFilter(LuaUnitConsoleFilter(session.project))
+        return view
+    }
+
     // The window is a stopped state: there is nothing to run or stop.
     override fun checkCanPerformCommands(): Boolean = false
 

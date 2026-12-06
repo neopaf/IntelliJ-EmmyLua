@@ -217,6 +217,15 @@ still describes the case below it.
   whose failure was not caught by the runner's own body handler (a
   `setUp`/`tearDown` failure, a file that did not load) has no snapshot — the
   double-click then only opens the source.
+- The state window keeps the platform's **Console** tab, and the tab shows the
+  output of the case the window belongs to: the raw output the run printed
+  (with its `file:line` links), then the failure — in the very text the run's
+  console shows, because the window prints it through the platform's own
+  failure states (`TestFailedState`, `TestComparisonFailedState`) over its
+  own small `Printer`. A comparison's `<Click to see difference>` link is the
+  platform's, and opens the diff with the fixture's file as the Expected side.
+  The output and the failure are stored with the case's snapshot, so the
+  restored tab of a reopened project replays both into its own tree as well.
 - **Copy Test Name** in the tree's context menu copies the name LuaUnit itself
   accepts: `test_ccri_cps_fail` for a declared function, the row's own
   `ccri_int` for a generated case. The description the tree shows in

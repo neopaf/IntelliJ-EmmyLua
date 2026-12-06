@@ -131,6 +131,31 @@ class LuaUnitTestConsole(
         java.util.IdentityHashMap<SMTestProxy, LuaUnitHiddenIgnoredRenderer.CaseText>()
     )
 
+    /**
+     * The output of the run as one log, chunk by chunk in arrival order. The
+     * tests tree shows the output of a node, one node at a time; the state
+     * window needs the whole log, and this is where it comes from.
+     */
+    private val runLog = StringBuilder()
+
+    /**
+     * The output of every case of the run, chunk by chunk with its stream:
+     * the state window shows the log of the case it belongs to, coloured the
+     * way the run's console colours it.
+     */
+    private val caseLogs = java.util.concurrent.ConcurrentHashMap<String, MutableList<Pair<String, Boolean>>>()
+
+    /** The case whose output came last: a stray traceback belongs to it. */
+    @Volatile
+    private var lastCaseName: String? = null
+
+    /** The case a traceback without a name is being attached to. */
+    @Volatile
+    private var traceTarget: String? = null
+
+    /** How many output chunks the run has printed; the log speaks of a few. */
+    private val outputChunkCount = java.util.concurrent.atomic.AtomicInteger()
+
     @Volatile
     private var root: SMTestProxy.SMRootTestProxy? = null
 
@@ -1134,39 +1159,51 @@ class LuaUnitTestConsole(
             } ?: continue
             val node = caseProxies[key(suite.key, known.name)] ?: continue
             if (stored.failed) {
-                val trace = stackTextOf(stored)
-                val expected = stored.expected
-                val actual = stored.actual
-                if (expected != null && actual != null) {
-                    // The same shape a live comparison gets: the values in the
-                    // output, the platform's panel for the diff.
-                    val values = buildString {
-                        append("expected: ").append(expected).append('\n')
-                        append("actual: ").append(actual)
-                        if (!trace.isNullOrEmpty()) {
-                            append('\n').append(trace)
-                        }
-                    }
-                    node.setTestComparisonFailed(
-                        shortMessage(stored.message.ifEmpty { stored.failureText }),
-                        values,
-                        LuaUnitFixtureMatch.renderLike(stored.fixturePath, actual) ?: actual,
-                        expected,
-                        null,
-                        stored.fixturePath,
-                        false
-                    )
+                val saved = runCatching {
+                    LuaUnitSnapshots.getInstance(configuration.project)
+                        .caseLogOf(stored.testFile, stored.caseName)
+                }.getOrNull()
+                if (saved != null && (saved.chunks.isNotEmpty() || saved.message.isNotEmpty())) {
+                    // The log the snapshot saved: the output of the case and
+                    // its failure, the same shape a live run's node gets.
+                    applyCaseLog(node, saved)
+                    // A comparison is "failed" even when LuaUnit reported the
+                    // case as an error — the same flag the live run passes.
+                    markAncestorsFailed(node, !saved.isComparison && saved.error)
+                    failures.add(LuaUnitFailure(suite.displayName, stored.caseName))
                 } else {
-                    node.setTestFailed(
-                        stored.message.ifEmpty { stored.failureText },
-                        trace,
-                        // The state of the replayed run: an `ERROR` case is the
-                        // platform's error, not a failed assertion.
-                        stored.error
-                    )
+                    // No snapshot for the case (it passed its last run, or the
+                    // state was not captured): the run index alone answers.
+                    val trace = stackTextOf(stored)
+                    val expected = stored.expected
+                    val actual = stored.actual
+                    if (expected != null && actual != null) {
+                        val values = buildString {
+                            append("expected: ").append(expected).append('\n')
+                            append("actual: ").append(actual)
+                            if (!trace.isNullOrEmpty()) {
+                                append('\n').append(trace)
+                            }
+                        }
+                        node.setTestComparisonFailed(
+                            shortMessage(stored.message.ifEmpty { stored.failureText }),
+                            values,
+                            LuaUnitFixtureMatch.renderLike(stored.fixturePath, actual) ?: actual,
+                            expected,
+                            null,
+                            stored.fixturePath,
+                            false
+                        )
+                    } else {
+                        node.setTestFailed(
+                            stored.message.ifEmpty { stored.failureText },
+                            trace,
+                            stored.error
+                        )
+                    }
+                    markAncestorsFailed(node, stored.error)
+                    failures.add(LuaUnitFailure(suite.displayName, stored.caseName))
                 }
-                markAncestorsFailed(node, stored.error)
-                failures.add(LuaUnitFailure(suite.displayName, stored.caseName))
             }
             node.setFinished()
             finishedCases.add(node)
@@ -1334,7 +1371,8 @@ class LuaUnitTestConsole(
     /** Prints the green "PASSED" marker of a case into the console. */
     private fun printPassed(node: SMTestProxy) {
         // Into the node's own output, green: that is what a click on the test shows.
-        node.addOutput("PASSED\n", SuiteOutputKeys.PASSED)
+        printTo(node, "PASSED\n", false)
+        appendRunLog("PASSED\n")
     }
 
     // -------------------------------------------------------------- events
@@ -1520,6 +1558,51 @@ class LuaUnitTestConsole(
         }
     }
 
+    /**
+     * Saves the log of a failure with its case's snapshot: the state window
+     * and the restored tab read it back later. A failure here must not break
+     * the node: the run's tree is more important than the snapshot's log.
+     */
+    private fun saveCaseLog(name: String, log: LuaUnitSnapshots.CaseLog) {
+        runCatching {
+            LuaUnitSnapshots.getInstance(configuration.project)
+                .saveCaseLog(name, log.message, log.expected, log.actual, log.trace, log.error, log.fixturePath)
+        }.onFailure {
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
+                .warn("state failure not saved: ${it.message}", it)
+        }
+    }
+
+    /**
+     * Puts a case log onto its node: the raw output first, then the failure —
+     * the very shape a live run's node gets and a restored tab replays.
+     */
+    fun applyCaseLog(node: SMTestProxy, log: LuaUnitSnapshots.CaseLog) {
+        for (chunk in log.chunks) {
+            printTo(node, chunk.first, chunk.second)
+        }
+        if (log.isComparison) {
+            val expected = log.expected ?: return
+            val actual = log.actual ?: return
+            // The platform's comparison panel with its "<Click to see
+            // difference>" link: (message, stackTrace, actual, expected).
+            // The fixture the expected value was read from is handed to the
+            // platform as the expected file: its own panel then opens that
+            // file as the Expected side, the same way the inlay hint does.
+            node.setTestComparisonFailed(
+                log.message,
+                log.valuesText().orEmpty(),
+                LuaUnitFixtureMatch.renderLike(log.fixturePath, actual) ?: actual,
+                expected,
+                null,
+                log.fixturePath,
+                false
+            )
+        } else if (log.message.isNotEmpty() || !log.trace.isNullOrEmpty()) {
+            node.setTestFailed(log.message, log.trace, log.error)
+        }
+    }
+
     /** Puts a finished case onto its node: the red/green state and the output. */
     private fun applyCaseFinished(
         node: SMTestProxy,
@@ -1534,71 +1617,32 @@ class LuaUnitTestConsole(
         val caseFixtures = fixtures.mapNotNull { resolveFixture(it) }.distinct().toMutableList()
         val fixturePath = fixturePathOf(failure, caseFixtures)
         if (failure != null) {
-            // Fixtures are not printed into the case's output any more: the
-            // list duplicated the fixtures the editor already shows (code
-            // vision above the case, the fixture's own panel) and cluttered
-            // the trace. The record still reaches the run index below, so the
-            // editor integrations keep working. To bring the block back,
-            // uncomment the three lines and restore the `trace` expression.
-            // val fixturesText = SuiteOutputKeys.fixturesBlock(fixtures)
-            // // The trace of a failure does not end with a newline of its own:
-            // // the fixtures start on a line of their own.
-            // val trace = if (fixturesText.isEmpty()) failure.trace
-            // else (failure.trace?.let { it + (if (it.endsWith("\n")) "" else "\n") } ?: "") + fixturesText
             val trace = failure.trace
-            // The message and the trace go to the node's failed state, not to
-            // the raw output: the state prints them in that order (message,
-            // then the trace), while a hand-printed trace could land before
-            // the message. The tree node still opens the case's declaration —
-            // see [LuaUnitConsoleProperties.getErrorNavigatable].
             val comparison = failure.expected != null && failure.actual != null
-            if (comparison) {
-                // The platform's comparison panel with its "<Click to see
-                // difference>" link: (message, stackTrace, actual, expected).
-                // The message is cut to its first line: a table comparison
-                // carries two whole JSON documents, the panel shows the diff
-                // anyway, and the platform refuses a test state of that size.
-                // The comparison state prints the message, the diff and the
-                // traceback it was given: printing the trace here as well put
-                // it twice into the case's output.
-                // The comparison state prints the message, the diff and then
-                // the traceback it was given: handing the trace over keeps that
-                // order. Printing it separately put it before the message.
-                //
-                // The fixture the expected value was read from is handed to the
-                // platform as the expected file: its own comparison panel then
-                // opens that file as the Expected side, the same way the inlay
-                // hint does (see LuaUnitFailureInlayHints).
-                // The message no longer carries LuaUnit's own
-                // `expected: X, actual: Y` (the values come from the markers
-                // and the panel shows the diff), so the output keeps them here,
-                // the way a LuaUnit report reads.
-                // The trace of a comparison may still carry the values (the
-                // framework cuts them by the marker sections, not always): only
-                // the frames are kept, they are what the output lacks.
-                val frames = trace?.let { text ->
+            // The trace the state of the node carries: a comparison keeps only
+            // the frames of the traceback (the values go to the diff), any
+            // other failure is taken as it came.
+            val stateTrace = if (comparison) {
+                trace?.let { text ->
                     val at = text.indexOf("stack traceback:")
                     if (at >= 0) text.substring(at) else null
                 }
-                val values = buildString {
-                    append("expected: ").append(failure.expected).append('\n')
-                    append("actual: ").append(failure.actual)
-                    if (!frames.isNullOrEmpty()) {
-                        append('\n').append(frames)
-                    }
-                }
-                node.setTestComparisonFailed(
-                    shortMessage(failure.message),
-                    values,
-                    LuaUnitFixtureMatch.renderLike(fixturePath, failure.actual) ?: failure.actual,
-                    failure.expected,
-                    null,
-                    fixturePath,
-                    false
-                )
             } else {
-                node.setTestFailed(failure.message, trace, failure.isError)
+                trace
             }
+            val stateMessage = if (comparison) shortMessage(failure.message) else failure.message
+            val log = LuaUnitSnapshots.CaseLog().apply {
+                this.message = stateMessage
+                expected = failure.expected
+                actual = failure.actual
+                this.trace = stateTrace
+                error = failure.isError
+                this.fixturePath = fixturePath
+            }
+            // One log for every view: the saved state of the snapshot's tab
+            // and the node of the run's tree render the same fields.
+            saveCaseLog(name, log)
+            applyCaseLog(node, log)
             // A group (the suite, the section, the root) does not turn red by
             // itself: SMTestProxy does not propagate a child's defect upwards,
             // and a group's icon follows its own state. Mark every ancestor,
@@ -2078,6 +2122,34 @@ class LuaUnitTestConsole(
         // not the markers.
         val shown = markers.filter(LuaUnitPaths.normalize(configuration.project, text))
         val suiteKey = suite.key
+        appendRunLog(shown)
+        val chunkNo = outputChunkCount.incrementAndGet()
+        if (chunkNo <= 30 || chunkNo % 500 == 0) {
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+                "output chunk #$chunkNo: case=${caseName ?: "-"} len=${shown.length} error=$error"
+            )
+        }
+        val owner = when {
+            caseName != null -> {
+                lastCaseName = caseName
+                traceTarget = null
+                caseName
+            }
+            // A traceback of the case that has just failed arrives without a
+            // name of its own (the case is already closed): it still belongs
+            // to that case's output.
+            error && shown.contains("stack traceback:") -> {
+                traceTarget = lastCaseName
+                traceTarget
+            }
+            traceTarget != null -> traceTarget
+            else -> null
+        }
+        if (owner != null) {
+            caseLogs.computeIfAbsent(owner) {
+                java.util.Collections.synchronizedList(ArrayList())
+            }.add(shown to error)
+        }
         synchronized(lock) {
             nowOrDefer { appendOutputNow(suiteKey, caseName, shown, error) }
         }
@@ -2145,6 +2217,12 @@ class LuaUnitTestConsole(
         val node = if (caseName != null) caseProxies[key(suiteKey, caseName)] else suiteById(suiteKey)?.proxy
         if (node != null) {
             printTo(node, text, error)
+        } else {
+            // The output has nobody to go to: say so, silently losing the
+            // text of a case is what made the run's console empty.
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+                "output dropped: suite=$suiteKey case=${caseName ?: "-"} len=${text.length} error=$error"
+            )
         }
     }
 
@@ -2205,6 +2283,9 @@ class LuaUnitTestConsole(
             // status line itself is written from onTestingFinished — after
             // the platform's own final redraw of it.
             val summary = summaryLine(passed, failed, ignoredCount, millis)
+            if (summary.isNotEmpty()) {
+                appendRunLog(summary + "\n")
+            }
             root?.setFinished()
             val title = if (summary.isEmpty()) "Lua tests" else "Lua tests — $summary"
             root?.setPresentableName(title)
@@ -2235,11 +2316,65 @@ class LuaUnitTestConsole(
     }
 
     /**
+     * The newline a chunk ends with is deferred: the failure a case ends with
+     * is printed by the platform with a newline of its own, and a trailing
+     * newline here would leave an empty line between the output and it. The
+     * deferred newline is prepended to the node's next chunk instead, so a
+     * stream of chunks reads the same as before.
+     */
+    private val pendingNewlines: MutableMap<SMTestProxy, Boolean> =
+        java.util.Collections.synchronizedMap(java.util.IdentityHashMap())
+
+    /**
      * Appends a chunk to a node's own output. The key selects the stream, so
-     * the console can colour stderr differently from stdout.
+     * the console can colour stderr differently from stdout. The chunk keeps
+     * one deferred newline at most (see [pendingNewlines]).
      */
     private fun printTo(node: SMTestProxy, text: String, error: Boolean) {
-        node.addOutput(text, if (error) SuiteOutputKeys.STDERR else SuiteOutputKeys.STDOUT)
+        var body = text
+        if (pendingNewlines.remove(node) == true && body.isNotEmpty()) {
+            body = "\n$body"
+        }
+        val endsWithNewline = body.endsWith("\n")
+        if (endsWithNewline) {
+            body = body.removeSuffix("\n")
+        }
+        node.addOutput(body, if (error) SuiteOutputKeys.STDERR else SuiteOutputKeys.STDOUT)
+        if (endsWithNewline && body.isNotEmpty()) {
+            pendingNewlines[node] = true
+        }
+    }
+
+    /** Appends a chunk to the run's log, keeping it within [RUN_LOG_LIMIT]. */
+    private fun appendRunLog(text: String) {
+        if (text.isEmpty()) {
+            return
+        }
+        synchronized(runLog) {
+            runLog.append(text)
+            if (runLog.length > RUN_LOG_LIMIT) {
+                runLog.delete(0, runLog.length - RUN_LOG_LIMIT / 2)
+            }
+        }
+    }
+
+    /** The whole output of the run, as the state window's console shows it. */
+    fun runLogText(): String = synchronized(runLog) { runLog.toString() }
+
+    /** The output of one case: chunks in order, each with its stream. */
+    fun caseOutput(caseName: String): List<Pair<String, Boolean>> {
+        caseLogs[caseName]?.let { return it.toList() }
+        // The runner's event carries the full name (`TestSuite.test_x`), while
+        // a snapshot may name the case by its method: match the tail as well.
+        val key = caseLogs.keys.firstOrNull {
+            it.endsWith(".$caseName") || caseName.endsWith(".$it")
+        } ?: run {
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+                "state console: no output for '$caseName', keys=${caseLogs.keys.take(6)}"
+            )
+            return emptyList()
+        }
+        return caseLogs[key]?.toList() ?: emptyList()
     }
 
     /**
@@ -2263,6 +2398,9 @@ class LuaUnitTestConsole(
         "$count $word" + (if (count == 1) "" else "s")
 
     companion object {
+        /** How much of the run's output the log keeps: the tail wins. */
+        private const val RUN_LOG_LIMIT = 4 * 1024 * 1024
+
         /**
          * The console of the last run of a project: the editor's choice of the
          * case (the caret on a line of one failure) selects its
