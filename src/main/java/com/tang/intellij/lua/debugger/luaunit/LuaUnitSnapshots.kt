@@ -799,8 +799,8 @@ class LuaUnitSnapshots(private val project: Project) :
         val macros = com.intellij.openapi.components.PathMacroManager.getInstance(project)
         synchronized(lock) {
             for (entry in state.cases) {
-                entry.file = macros.expandPath(entry.file)
-                entry.baseDir = macros.expandPath(entry.baseDir)
+                entry.file = macros.expandPath(entry.file) ?: entry.file
+                entry.baseDir = macros.expandPath(entry.baseDir) ?: entry.baseDir
             }
             this.state = state
             parsed.clear()
