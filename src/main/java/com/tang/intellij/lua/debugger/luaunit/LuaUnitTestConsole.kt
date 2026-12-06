@@ -2361,6 +2361,34 @@ class LuaUnitTestConsole(
     /** The whole output of the run, as the state window's console shows it. */
     fun runLogText(): String = synchronized(runLog) { runLog.toString() }
 
+    /**
+     * The path of the case, outward: the case's own name first, then the
+     * labels of the groups its node is nested in, nearest first, up to the
+     * outermost one — `CCC < BBB < AAA`. Null when the case has no node in
+     * the tree.
+     */
+    fun casePathText(caseName: String): String? {
+        val proxy = runCatching {
+            caseProxies.values.firstOrNull {
+                it.name == caseName || it.name.endsWith(".$caseName")
+            } ?: caseNodes.values.firstOrNull {
+                it.name == caseName || it.name.endsWith(".$caseName")
+            }
+        }.getOrNull() ?: return null
+        val parts = ArrayList<String>()
+        var group = proxy.parent
+        while (group != null) {
+            val label = groupLabels[group]
+            if (label != null) {
+                parts.add(label)
+            }
+            group = group.parent
+        }
+        val ownName = caseTexts[proxy]?.name ?: proxy.name
+        parts.add(0, ownName)
+        return parts.joinToString(" < ")
+    }
+
     /** The output of one case: chunks in order, each with its stream. */
     fun caseOutput(caseName: String): List<Pair<String, Boolean>> {
         caseLogs[caseName]?.let { return it.toList() }
