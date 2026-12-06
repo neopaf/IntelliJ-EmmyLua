@@ -218,16 +218,22 @@ internal object LuaUnitSnapshotFrames {
         tables: Map<Int, LuaUnitSnapshot.Value.Table>,
         seen: Set<Int> = emptySet(),
         depth: Int = 0
-    ) =
-        VariableValue(
+    ): VariableValue {
+        // A function knows where its text is: the value carries the place,
+        // so the "Jump to Source" of the tree can open it.
+        val function = value as? LuaUnitSnapshot.Value.Function
+        return VariableValue(
             name = nameText(name),
             nameType = nameType(name),
             value = valueText(value, tables),
             valueType = valueType(value),
             valueTypeName = typeName(value),
             cacheId = 0,
-            children = childrenOf(value, tables, seen, depth)
+            children = childrenOf(value, tables, seen, depth),
+            sourceFile = function?.file?.ifEmpty { null },
+            sourceLine = function?.line ?: 0
         )
+    }
 
     /** `VariableValue` puts the brackets around a non-string key by itself. */
     private fun nameText(name: LuaUnitSnapshot.Value): String = when (name) {
@@ -338,7 +344,7 @@ internal object LuaUnitSnapshotFrames {
                 "{${table.count} items}"
             }
         }
-        is LuaUnitSnapshot.Value.Function -> value.source.ifEmpty { "function" }
+        is LuaUnitSnapshot.Value.Function -> value.text.ifEmpty { "function" }
         LuaUnitSnapshot.Value.Truncated -> "<truncated>"
         else -> ""
     }

@@ -28,17 +28,17 @@ import com.tang.intellij.lua.debugger.emmy.VariableValue
 import com.tang.intellij.lua.lang.LuaIcons
 import java.util.*
 
-abstract class LuaXValue(val value: VariableValue) : XValue() {
+abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebugStackFrame) : XValue() {
     companion object {
         fun create(v: VariableValue, frame: EmmyDebugStackFrame): LuaXValue {
             return when(v.valueTypeValue) {
-                LuaValueType.TSTRING -> StringXValue(v)
-                LuaValueType.TNUMBER -> NumberXValue(v)
-                LuaValueType.TBOOLEAN -> BoolXValue(v)
+                LuaValueType.TSTRING -> StringXValue(v, frame)
+                LuaValueType.TNUMBER -> NumberXValue(v, frame)
+                LuaValueType.TBOOLEAN -> BoolXValue(v, frame)
                 LuaValueType.TUSERDATA,
                 LuaValueType.TTABLE -> TableXValue(v, frame)
                 LuaValueType.GROUP -> GroupXValue(v, frame)
-                else -> AnyXValue(v)
+                else -> AnyXValue(v, frame)
             }
         }
     }
@@ -48,6 +48,16 @@ abstract class LuaXValue(val value: VariableValue) : XValue() {
     }
 
     var parent: LuaXValue? = null
+
+    /** "Jump to Source" opens the value's own place in the sources: a
+     *  function knows its definition (the runner carries it in the snapshot),
+     *  and the frame knows how the debug sources name files. */
+    override fun computeSourcePosition(xNavigatable: XNavigatable) {
+        val file = value.sourceFile ?: return
+        if (file.isEmpty() || value.sourceLine <= 0) return
+        val position = frame.positionOf(file, value.sourceLine) ?: return
+        xNavigatable.setSourcePosition(position)
+    }
 }
 
 private object VariableComparator : Comparator<VariableValue> {
@@ -60,31 +70,31 @@ private object VariableComparator : Comparator<VariableValue> {
     }
 }
 
-class StringXValue(v: VariableValue) : LuaXValue(v) {
+class StringXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, LuaXStringPresentation(value.value), false)
     }
 }
 
-class NumberXValue(v: VariableValue) : LuaXValue(v) {
+class NumberXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, LuaXNumberPresentation(value.value), false)
     }
 }
 
-class BoolXValue(val v: VariableValue) : LuaXValue(v) {
+class BoolXValue(val v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, LuaXBoolPresentation(v.value), false)
     }
 }
 
-class AnyXValue(val v: VariableValue) : LuaXValue(v) {
+class AnyXValue(val v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, v.valueTypeName, v.value, false)
     }
 }
 
-class GroupXValue(v: VariableValue, val frame: EmmyDebugStackFrame) : LuaXValue(v) {
+class GroupXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     private val children = mutableListOf<LuaXValue>()
 
     init {
@@ -109,7 +119,7 @@ class GroupXValue(v: VariableValue, val frame: EmmyDebugStackFrame) : LuaXValue(
     }
 }
 
-class TableXValue(v: VariableValue, val frame: EmmyDebugStackFrame) : LuaXValue(v) {
+class TableXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
 
     private val children = mutableListOf<LuaXValue>()
 

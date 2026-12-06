@@ -107,7 +107,12 @@ class VariableValue(val name: String,
                     val valueType: Int,
                     val valueTypeName: String,
                     val cacheId: Int,
-                    val children: List<VariableValue>?) {
+                    val children: List<VariableValue>?,
+                    /** Where the value is defined in the sources, when it names a
+                     *  place: a function's `debug.getinfo` position, a place the
+                     *  "Jump to Source" action of the debugger tree opens. */
+                    val sourceFile: String? = null,
+                    val sourceLine: Int = 0) {
     val nameTypeValue: LuaValueType get() {
         return LuaValueType.values().find { it.ordinal == nameType } ?: LuaValueType.TSTRING
     }

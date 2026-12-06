@@ -90,8 +90,13 @@ class LuaUnitSnapshot(
         /** A table already written: [id] of the node in [tables]. */
         data class Ref(val id: Int) : Value()
 
-        /** A function: `@file:line`, when the chunk had one. */
-        data class Function(val source: String) : Value()
+        /**
+         * A function: [text] is its source the way the runner wrote it
+         * (`@file:line`, `=string`, empty), [file]/[line] are where its text
+         * is defined, when the source names a file chunk: what a click on
+         * the value in the state window jumps to.
+         */
+        data class Function(val text: String, val file: String, val line: Int) : Value()
 
         /** userdata, thread: named by type only. */
         data class Other(val kind: String) : Value()
@@ -116,7 +121,7 @@ class LuaUnitSnapshot(
                 ?.items?.mapNotNull { frame(it, tables, baseDir) }
                 .orEmpty()
             val globals = (rootFields["globals"] as? LuaUnitJson.Value.Arr)
-                ?.items?.mapNotNull { variable(it, tables) }
+                ?.items?.mapNotNull { variable(it, tables, baseDir) }
                 .orEmpty()
             val test = (rootFields["test"] as? LuaUnitJson.Value.Obj)?.fields?.let { fields ->
                 TestDefinition(
@@ -148,26 +153,28 @@ class LuaUnitSnapshot(
                 line = number(fields["line"]),
                 function = (fields["name"] as? LuaUnitJson.Value.Str)?.value.orEmpty(),
                 locals = (fields["locals"] as? LuaUnitJson.Value.Arr)
-                    ?.items?.mapNotNull { variable(it, tables) }.orEmpty(),
+                    ?.items?.mapNotNull { variable(it, tables, baseDir) }.orEmpty(),
                 upvalues = (fields["upvalues"] as? LuaUnitJson.Value.Arr)
-                    ?.items?.mapNotNull { variable(it, tables) }.orEmpty()
+                    ?.items?.mapNotNull { variable(it, tables, baseDir) }.orEmpty()
             )
         }
 
         private fun variable(
             node: LuaUnitJson.Value,
-            tables: MutableMap<Int, Value.Table>
+            tables: MutableMap<Int, Value.Table>,
+            baseDir: String?
         ): Variable? {
             val fields = (node as? LuaUnitJson.Value.Obj)?.fields ?: return null
             return Variable(
-                name = variableName(fields["name"], tables),
-                value = value(fields["value"], tables)
+                name = variableName(fields["name"], tables, baseDir),
+                value = value(fields["value"], tables, baseDir)
             )
         }
 
         private fun value(
             node: LuaUnitJson.Value?,
-            tables: MutableMap<Int, Value.Table>
+            tables: MutableMap<Int, Value.Table>,
+            baseDir: String?
         ): Value {
             val fields = (node as? LuaUnitJson.Value.Obj)?.fields ?: return Value.Unknown
             return when ((fields["kind"] as? LuaUnitJson.Value.Str)?.value) {
@@ -181,13 +188,13 @@ class LuaUnitSnapshot(
                     truncated = (fields["truncated"] as? LuaUnitJson.Value.Bool)?.value == true
                 )
                 "ref" -> Value.Ref(number(fields["id"]))
-                "function" -> Value.Function((fields["source"] as? LuaUnitJson.Value.Str)?.value.orEmpty())
+                "function" -> functionOf((fields["source"] as? LuaUnitJson.Value.Str)?.value.orEmpty(), baseDir)
                 "table" -> {
                     val id = number(fields["id"])
                     val items = (fields["items"] as? LuaUnitJson.Value.Arr)
                         ?.items?.mapNotNull { item ->
                             val pair = (item as? LuaUnitJson.Value.Obj)?.fields ?: return@mapNotNull null
-                            Item(value(pair["key"], tables), value(pair["value"], tables))
+                            Item(value(pair["key"], tables, baseDir), value(pair["value"], tables, baseDir))
                         }.orEmpty()
                     val table = Value.Table(
                         id = id,
@@ -211,13 +218,31 @@ class LuaUnitSnapshot(
          */
         private fun variableName(
             node: LuaUnitJson.Value?,
-            tables: MutableMap<Int, Value.Table>
+            tables: MutableMap<Int, Value.Table>,
+            baseDir: String?
         ): Value = when (node) {
             is LuaUnitJson.Value.Str -> Value.Str(node.value, node.value.length, false)
             is LuaUnitJson.Value.Num -> Value.Num(node.text)
             is LuaUnitJson.Value.Bool -> Value.Bool(node.value)
-            is LuaUnitJson.Value.Obj -> value(node, tables)
+            is LuaUnitJson.Value.Obj -> value(node, tables, baseDir)
             else -> Value.Unknown
+        }
+
+        /**
+         * A function's source, as `debug.getinfo` wrote it: `@file:line` for
+         * a chunk loaded from a file, `=string` for a `load`ed one, empty when
+         * unknown. Only a file chunk names a place worth jumping to.
+         */
+        private fun functionOf(source: String, baseDir: String?): Value.Function {
+            if (!source.startsWith("@")) {
+                return Value.Function(source, "", 0)
+            }
+            // The line is the last `:number` tail; a Windows path has enough
+            // colons of its own, so only the tail is tried, never the middle.
+            val colon = source.lastIndexOf(':')
+            val line = if (colon > 1) source.substring(colon + 1).toIntOrNull() ?: 0 else 0
+            val path = if (line > 0) source.substring(1, colon) else source.substring(1)
+            return Value.Function(source, absolute(path, baseDir), line)
         }
 
         /** [file] as an absolute path, resolved against [baseDir] when relative. */
