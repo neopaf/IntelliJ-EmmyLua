@@ -56,7 +56,30 @@ object LuaVariableDeclarations {
      * (1-based, the way Lua reports lines) in [file], or null when the name is
      * not declared there or the IDE does not have the file.
      */
-    fun localPositionOf(project: Project?, file: String, line: Int, name: String): XSourcePosition? {
+    fun localPositionOf(project: Project?, file: String, line: Int, name: String): XSourcePosition? =
+        declarationPositionOf(project, file, line, name, local = true)
+
+    /**
+     * The position of the global declaration of [name] in [file] itself — an
+     * assignment to a name the file does not make local. Empty for a global
+     * the file does not declare.
+     *
+     * <p>No index is read: a "values inline" hint is only drawn in the file of
+     * the current frame, so this is the one place a hint of a global can go —
+     * and the one lookup that is cheap enough to run while the tree of values
+     * is being built.
+     */
+    fun fileGlobalPositionOf(project: Project?, file: String, line: Int, name: String): XSourcePosition? =
+        declarationPositionOf(project, file, line, name, local = false)
+
+    /** A local or a global declaration of [name] in [file] above [line]. */
+    private fun declarationPositionOf(
+        project: Project?,
+        file: String,
+        line: Int,
+        name: String,
+        local: Boolean
+    ): XSourcePosition? {
         if (project == null || file.isEmpty() || line <= 0 || name.isEmpty()) {
             return null
         }
@@ -75,8 +98,8 @@ object LuaVariableDeclarations {
             val element = psiFile.findElementAt(document.getLineStartOffset(line - 1))
                 ?: return@runReadAction null
             var found: XSourcePosition? = null
-            LuaDeclarationTree.get(psiFile).walkUpLocal(element) {
-                if (it.name == name) {
+            LuaDeclarationTree.get(psiFile).walkUp(element) {
+                if (it.isLocal == local && it.name == name) {
                     found = XSourcePositionImpl.createByElement(it.psi)
                     false
                 } else {
@@ -94,23 +117,33 @@ object LuaVariableDeclarations {
      * <p>The index is the one [com.tang.intellij.lua.psi.resolve] reads for a
      * global name — the assignments of `_G` members — so the place is the one
      * the editor opens from a use of the name.
+     *
+     * <p>The index may have to be waited for on its first read, and the
+     * platform calls this on the EDT (for `F4` only, never while the tree of
+     * values is built): the wait is allowed here on purpose — the jump is an
+     * explicit action of the reader, and the alternative is no jump at all.
      */
+    @Suppress("DEPRECATION")
     fun globalPositionOf(project: Project?, name: String): XSourcePosition? {
         if (project == null || name.isEmpty()) {
             return null
         }
-        return ApplicationManager.getApplication().runReadAction<XSourcePosition?> {
-            var found: LuaClassMember? = null
-            LuaShortNamesManager.getInstance(project).processMembers(
-                className = Constants.WORD_G,
-                fieldName = name,
-                context = SearchContext.get(project),
-                processor = Processor { member ->
-                    found = member
-                    false
+        return com.intellij.util.SlowOperations.allowSlowOperations(
+            com.intellij.openapi.util.ThrowableComputable<XSourcePosition?, RuntimeException> {
+                ApplicationManager.getApplication().runReadAction<XSourcePosition?> {
+                    var found: LuaClassMember? = null
+                    LuaShortNamesManager.getInstance(project).processMembers(
+                        className = Constants.WORD_G,
+                        fieldName = name,
+                        context = SearchContext.get(project),
+                        processor = Processor { member ->
+                            found = member
+                            false
+                        }
+                    )
+                    found?.let { XSourcePositionImpl.createByElement(it) }
                 }
-            )
-            found?.let { XSourcePositionImpl.createByElement(it) }
-        }
+            }
+        )
     }
 }
