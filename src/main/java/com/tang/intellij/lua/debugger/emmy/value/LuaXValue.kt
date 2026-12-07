@@ -20,6 +20,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.intellij.xdebugger.frame.*
 import com.tang.intellij.lua.debugger.LuaFunctionSource
+import com.tang.intellij.lua.debugger.LuaLocalDeclarations
 import com.tang.intellij.lua.debugger.LuaSourceLink
 import com.tang.intellij.lua.debugger.LuaXBoolPresentation
 import com.tang.intellij.lua.debugger.LuaXNumberPresentation
@@ -51,13 +52,43 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
 
     var parent: LuaXValue? = null
 
-    /** "Jump to Source" opens the value's own place in the sources: a
-     *  function knows its definition (the runner carries it in the snapshot),
-     *  and the frame knows how the debug sources name files. */
+    /**
+     * The place a value opens: the platform's "Jump to Source" (`F4`)
+     * navigates there, and its "values inline" hint is drawn at the end of the
+     * same line.
+     *
+     * <p>A function names its own place: the runner carries its definition in
+     * the snapshot, and the frame knows how the debug sources name files. A
+     * plain value of a captured state names nothing, so its place is the
+     * declaration of the variable visible from the frame's line — looked up by
+     * [LuaLocalDeclarations], the same lookup the mobdebug debugger makes for
+     * its live values. A live Emmy frame keeps the platform's own behaviour
+     * (its values never reach this branch).
+     *
+     * <p>The global frame of a snapshot is no exception: its values are keys of
+     * `_G`, and a match there means the test's file declares a local with the
+     * same name, not that the place of the global was found — a snapshot does
+     * not keep the latter. The place is still shown: it is the only place the
+     * name has in the sources.
+     */
     override fun computeSourcePosition(xNavigatable: XNavigatable) {
-        val file = value.sourceFile ?: return
-        if (file.isEmpty() || value.sourceLine <= 0) return
-        val position = frame.positionOf(file, value.sourceLine) ?: return
+        val file = value.sourceFile
+        if (!file.isNullOrEmpty()) {
+            // A value that names a place (a function) keeps it: that place is
+            // the value's own answer, and a name match in the frame must not
+            // replace it.
+            if (value.sourceLine > 0) {
+                frame.positionOf(file, value.sourceLine)?.let { xNavigatable.setSourcePosition(it) }
+            }
+            return
+        }
+        if (frame.process != null) return
+        val position = LuaLocalDeclarations.positionOf(
+            frame.project,
+            frame.data.file,
+            frame.data.line,
+            name
+        ) ?: return
         xNavigatable.setSourcePosition(position)
     }
 

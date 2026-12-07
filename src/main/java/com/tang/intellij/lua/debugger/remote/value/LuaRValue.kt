@@ -16,14 +16,10 @@
 
 package com.tang.intellij.lua.debugger.remote.value
 
-import com.intellij.openapi.fileEditor.FileEditorManager
-import com.intellij.openapi.fileEditor.TextEditor
-import com.intellij.psi.PsiManager
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.frame.XNamedValue
 import com.intellij.xdebugger.frame.XNavigatable
-import com.intellij.xdebugger.impl.XSourcePositionImpl
-import com.tang.intellij.lua.psi.LuaDeclarationTree
+import com.tang.intellij.lua.debugger.LuaLocalDeclarations
 import org.luaj.vm2.LuaValue
 
 /**
@@ -38,8 +34,24 @@ abstract class LuaRValue(name: String) : XNamedValue(name) {
 
     var parent: LuaRValue? = null
 
+    /**
+     * The place the value is declared at: the platform asks for it to show the
+     * value next to the code ("values inline") and to open it by `F4`.
+     *
+     * <p>A live value names no place of its own (unlike a function, whose text
+     * is its definition), so the declarations visible from the line the frame
+     * stopped at are searched for the value's name — by
+     * [LuaLocalDeclarations], the same lookup the state window's values use.
+     */
     override fun computeSourcePosition(xNavigable: XNavigatable) {
-        computeSourcePosition(xNavigable, name, session)
+        val position = session.currentPosition ?: return
+        val declaration = LuaLocalDeclarations.positionOf(
+            session.project,
+            position.file.path,
+            position.line + 1,
+            name
+        ) ?: return
+        xNavigable.setSourcePosition(declaration)
     }
 
     companion object {
@@ -72,30 +84,6 @@ abstract class LuaRValue(name: String) : XNamedValue(name) {
             value.session = session
             value.parse(data, describe)
             return value
-        }
-
-        fun computeSourcePosition(xNavigable: XNavigatable, name: String, session: XDebugSession) {
-            val currentPosition = session.currentPosition
-            if (currentPosition != null) {
-                val file = currentPosition.file
-                val project = session.project
-                val psiFile = PsiManager.getInstance(project).findFile(file)
-                val editor = FileEditorManager.getInstance(project).getSelectedEditor(file)
-
-                if (psiFile != null && editor is TextEditor) {
-                    val document = editor.editor.document
-                    val lineEndOffset = document.getLineStartOffset(currentPosition.line)
-                    val element = psiFile.findElementAt(lineEndOffset) ?: return
-                    LuaDeclarationTree.get(psiFile).walkUpLocal(element) {
-                        if (name == it.name) {
-                            val position = XSourcePositionImpl.createByElement(it.psi)
-                            xNavigable.setSourcePosition(position)
-                            return@walkUpLocal false
-                        }
-                        true
-                    }
-                }
-            }
         }
     }
 }

@@ -172,7 +172,10 @@ class LuaSourceLink(
             return XSourcePositionImpl.create(file, line - 1)
         }
 
-        private fun resolveFile(project: Project, path: String): VirtualFile? {
+        /** The file [path] names, for the callers that need the file itself
+         *  (a place in it, or the declarations of a line): the one resolution
+         *  both debuggers use. */
+        internal fun resolveFile(project: Project, path: String): VirtualFile? {
             // An absolute path is a file system lookup, not an index query:
             // resolving it through the file index would be a slow operation
             // on the EDT.

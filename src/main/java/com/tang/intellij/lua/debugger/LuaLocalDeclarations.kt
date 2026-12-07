@@ -1,0 +1,84 @@
+/*
+ * Copyright (c) 2017. tangzx(love.tangzx@qq.com)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.tang.intellij.lua.debugger
+
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.project.Project
+import com.intellij.psi.PsiManager
+import com.intellij.xdebugger.XSourcePosition
+import com.intellij.xdebugger.impl.XSourcePositionImpl
+import com.tang.intellij.lua.psi.LuaDeclarationTree
+
+/**
+ * The place a variable of a stopped frame is declared at.
+ *
+ * <p>Both debuggers show the values of a frame next to the code ("values
+ * inline") and open the place of a value by `F4`, and the platform asks a
+ * value for that place through [com.intellij.xdebugger.frame.XValue.computeSourcePosition].
+ * A function names its definition itself; a plain variable does not, so its
+ * place is looked up here: the declarations of the line the frame stopped at
+ * are walked up, and the one with the value's name is the answer.
+ *
+ * <p>The mobdebug debugger does that for its live values and the state window
+ * for the captured ones, so the lookup lives here once and neither keeps a
+ * copy of the other.
+ *
+ * <p>A name is only compared with the declarations around the frame's line:
+ * for a global of the state window, whose key is just a name from `_G`, a
+ * match still means "this file declares a local with that name" and not
+ * "here is the place the global was created" — a snapshot does not keep the
+ * latter.
+ */
+object LuaLocalDeclarations {
+
+    /**
+     * The position of the declaration of [name] visible from [line] (1-based,
+     * the way Lua reports lines) in [file], or null when the name is not
+     * declared there or the IDE does not have the file.
+     */
+    fun positionOf(project: Project?, file: String, line: Int, name: String): XSourcePosition? {
+        if (project == null || file.isEmpty() || line <= 0 || name.isEmpty()) {
+            return null
+        }
+        return ApplicationManager.getApplication().runReadAction<XSourcePosition?> {
+            val virtualFile = LuaSourceLink.resolveFile(project, file) ?: return@runReadAction null
+            // The document, not the file's editor: a value is asked for its
+            // place before (or without) the file being opened, and the text
+            // of the document is all the lookup needs.
+            val document = FileDocumentManager.getInstance().getDocument(virtualFile)
+                ?: return@runReadAction null
+            if (line > document.lineCount) {
+                return@runReadAction null
+            }
+            val psiFile = PsiManager.getInstance(project).findFile(virtualFile)
+                ?: return@runReadAction null
+            val element = psiFile.findElementAt(document.getLineStartOffset(line - 1))
+                ?: return@runReadAction null
+            var found: XSourcePosition? = null
+            LuaDeclarationTree.get(psiFile).walkUpLocal(element) {
+                if (it.name == name) {
+                    found = XSourcePositionImpl.createByElement(it.psi)
+                    false
+                } else {
+                    true
+                }
+            }
+            found
+        }
+    }
+}
