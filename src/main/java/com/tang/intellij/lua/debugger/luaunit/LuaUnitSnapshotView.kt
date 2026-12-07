@@ -220,11 +220,11 @@ internal object LuaUnitSnapshotFrames {
         depth: Int = 0
     ): VariableValue {
         // A function knows where its text is: the value carries the place,
-        // so the "Jump to Source" of the tree can open it. The source text
-        // (`@file:line`) is the row's link instead of a plain text (see
-        // [com.tang.intellij.lua.debugger.emmy.value.LuaXValue.addSourceJumpLink]),
-        // so the value text is emptied here and the runner's own text is
-        // passed to the link as it is.
+        // so the "Jump to Source" of the tree can open it. The runner's own
+        // text (`@file:line`) is passed to the row as the link's text; the
+        // value text itself stays as the visible fallback, and the debugger's
+        // presentation empties it only when the link is really made (see
+        // [com.tang.intellij.lua.debugger.emmy.value.LuaXValue.present]).
         val function = value as? LuaUnitSnapshot.Value.Function
         return VariableValue(
             name = nameText(name),
@@ -359,14 +359,10 @@ internal object LuaUnitSnapshotFrames {
                 "{${table.count} items}"
             }
         }
-        // A function with a place is a link row: its source text is the
-        // link, so the plain value carries nothing (see [variable] above).
-        is LuaUnitSnapshot.Value.Function ->
-            if (value.file.isNotEmpty() && value.line > 0) {
-                ""
-            } else {
-                value.text.ifEmpty { "function" }
-            }
+        // A function with a place is shown as a link row when the platform
+        // takes the link; the text here is what stays visible otherwise (see
+        // [com.tang.intellij.lua.debugger.emmy.value.LuaXValue.present]).
+        is LuaUnitSnapshot.Value.Function -> value.text.ifEmpty { "function" }
         LuaUnitSnapshot.Value.Truncated -> "<truncated>"
         else -> ""
     }

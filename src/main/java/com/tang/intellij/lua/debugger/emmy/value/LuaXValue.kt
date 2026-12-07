@@ -32,6 +32,8 @@ import java.util.*
 
 abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebugStackFrame) : XValue() {
     companion object {
+        private val LOG = com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
+
         fun create(v: VariableValue, frame: EmmyDebugStackFrame): LuaXValue {
             return when(v.valueTypeValue) {
                 LuaValueType.TSTRING -> StringXValue(v, frame)
@@ -76,25 +78,71 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
     }
 
     /**
-     * Adds the platform's own hyperlink to the row of the value, when the
-     * value names a place in the sources (a function of a captured state): the
-     * link shows the place the way the runner wrote it (`@file.lua:line`), and
-     * a plain click on it opens it — no context menu and no `F4`, the same
-     * target "Jump to Source" goes to.
+     * Sets the presentation of the value and, when the value names a place in
+     * the sources (a function of a captured state), makes the place a link of
+     * the row: the platform's additional hyperlink is drawn in the line and a
+     * plain click opens it — no context menu and no `F4`, the same target
+     * "Jump to Source" goes to.
      *
-     * <p>The link is the platform's additional hyperlink of a value node
-     * ([XValueNodeImpl.addAdditionalHyperlink]): the tree draws it in the row,
-     * keeps the hand cursor over it and dispatches the click itself. The plain
-     * value text of such a row is emptied (the captured state builds the values
-     * that way), so the link is the visible text and not a copy of it.
+     * <p>The link is added **before** the presentation: the 2026 platform
+     * refreshes a node from its presentation call, and a link added after it
+     * would not reach the node. When the row cannot carry a link — the node is
+     * not a platform value node, or the row already has a link of its own —
+     * the place stays the plain text of the value, so it is never lost.
      */
-    protected fun addSourceJumpLink(node: XValueNode) {
-        val file = value.sourceFile ?: return
+    protected fun present(
+        node: XValueNode,
+        icon: javax.swing.Icon?,
+        typeName: String,
+        text: String,
+        hasChildren: Boolean
+    ) {
+        var linked = false
+        val file = value.sourceFile
         val line = value.sourceLine
-        if (file.isEmpty() || line <= 0) return
-        val xNode = node as? XValueNodeImpl ?: return
-        if (xNode.hasLinks()) return // the platform keeps one link per row
-        xNode.addAdditionalHyperlink(object : XDebuggerTreeNodeHyperlink(
+        if (!file.isNullOrEmpty() && line > 0) {
+            linked = addHyperlink(node, sourceLink(file, line))
+            if (!linked) {
+                LOG.info("state link: ${node.javaClass.name} takes no second link")
+            }
+        }
+        node.setPresentation(icon, typeName, if (linked) "" else text, hasChildren)
+    }
+
+    /**
+     * Adds [link] to the row of [node], when the row can take one.
+     *
+     * <p>A value node of the tree takes it directly ([XValueNodeImpl]) and the
+     * tree draws and dispatches the link itself. The 2026 platform instead
+     * builds a row from a presentation bridge: a node that only implements the
+     * value node interface and talks to the frontend over RPC
+     * (`XValuePresentationBridgeKt$computePresentation$…$valueNode…`). That
+     * bridge carries the link through its own `addAdditionalHyperlink`, a
+     * method its interface gained after 2025.3: it is called as the node's own
+     * method, since the plugin is compiled against the older interface.
+     */
+    private fun addHyperlink(node: XValueNode, link: XDebuggerTreeNodeHyperlink): Boolean {
+        val impl = node as? XValueNodeImpl
+        if (impl != null) {
+            // the platform keeps one link per row
+            if (impl.hasLinks()) return false
+            impl.addAdditionalHyperlink(link)
+            return true
+        }
+        val method = node.javaClass.methods.firstOrNull {
+            it.name == "addAdditionalHyperlink" && it.parameterCount == 1
+        } ?: return false
+        return runCatching {
+            method.invoke(node, link)
+        }.onFailure {
+            LOG.info("state link: ${it.javaClass.simpleName}: ${it.message}")
+        }.isSuccess
+    }
+
+    /** The row link of [file]:[line]: the platform's additional hyperlink that
+     *  opens the place on a plain click. */
+    private fun sourceLink(file: String, line: Int): XDebuggerTreeNodeHyperlink =
+        object : XDebuggerTreeNodeHyperlink(
             value.sourceLinkText ?: ("@" + file.substringAfterLast('/').substringAfterLast('\\') + ":" + line)
         ) {
             override fun getLinkTooltip(): String = "Open $file:$line"
@@ -114,8 +162,7 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
                     }
                 }
             }
-        })
-    }
+        }
 }
 
 private object VariableComparator : Comparator<VariableValue> {
@@ -131,28 +178,24 @@ private object VariableComparator : Comparator<VariableValue> {
 class StringXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, LuaXStringPresentation(value.value), false)
-        addSourceJumpLink(xValueNode)
     }
 }
 
 class NumberXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, LuaXNumberPresentation(value.value), false)
-        addSourceJumpLink(xValueNode)
     }
 }
 
 class BoolXValue(val v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(null, LuaXBoolPresentation(v.value), false)
-        addSourceJumpLink(xValueNode)
     }
 }
 
 class AnyXValue(val v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, frame) {
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
-        xValueNode.setPresentation(null, v.valueTypeName, v.value, false)
-        addSourceJumpLink(xValueNode)
+        present(xValueNode, null, v.valueTypeName, v.value, false)
     }
 }
 
@@ -169,7 +212,6 @@ class GroupXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, f
 
     override fun computePresentation(xValueNode: XValueNode, place: XValuePlace) {
         xValueNode.setPresentation(AllIcons.Nodes.UpLevel, value.valueTypeName, value.value, true)
-        addSourceJumpLink(xValueNode)
     }
 
     override fun computeChildren(node: XCompositeNode) {
@@ -203,7 +245,6 @@ class TableXValue(v: VariableValue, frame: EmmyDebugStackFrame) : LuaXValue(v, f
             icon = LuaIcons.CPP
         }
         xValueNode.setPresentation(icon, value.valueTypeName, value.value, true)
-        addSourceJumpLink(xValueNode)
     }
 
     override fun computeChildren(node: XCompositeNode) {
