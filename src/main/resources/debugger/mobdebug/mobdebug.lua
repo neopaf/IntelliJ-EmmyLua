@@ -134,6 +134,12 @@ local debugee = function ()
 end
 local function q(s) return string.gsub(s, '([%(%)%.%%%+%-%*%?%[%^%$%]])','%%%1') end
 
+-- The key that marks a nested function in a serialized table: the value under
+-- it is where the function is defined. A function of a table is sent as such
+-- a marker (see `functions` in the serializer below), so the IDE shows the
+-- source of a table's function the way it shows the source of a frame value.
+local FUNCTION_SOURCE_KEY = "_emmy_function_source"
+
 local serpent = (function() ---- include Serpent module for serialization
 local n, v = "serpent", "0.302" -- (C) 2012-18 Paul Kulchenko; MIT License
 local c, d = "Paul Kulchenko", "Lua serializer and pretty printer"
@@ -154,6 +160,7 @@ local function s(t, opts)
   local sparse, custom, huge = opts.sparse, opts.custom, not opts.nohuge
   local space, maxl = (opts.compact and '' or ' '), (opts.maxlevel or math.huge)
   local maxlen, metatostring = tonumber(opts.maxlength), opts.metatostring
+  local functions = opts.functions
   local iname, comm = '_'..(name or ''), opts.comment and (tonumber(opts.comment) or math.huge)
   local numformat = opts.numformat or "%.17g"
   local seen, sref, syms, symn = {}, {'local '..iname..'={}'}, {}, 0
@@ -243,7 +250,13 @@ local function s(t, opts)
       return tag..globerr(t, level)
     elseif ttype == 'function' then
       seen[t] = insref or spath
-      if opts.nocode then return tag.."function() --[[..skipped..]] end"..comment(t, level) end
+      if opts.nocode then
+        local source = functions and functions(t)
+        if source then
+          return tag..'{'..FUNCTION_SOURCE_KEY..'='..safestr(source)..'}'..comment(t, level)
+        end
+        return tag.."function() --[[..skipped..]] end"..comment(t, level)
+      end
       local ok, res = pcall(string.dump, t)
       local func = ok and "((loadstring or load)("..safestr(res)..",'@serialized'))"..comment(t, level)
       return tag..(func or globerr(t, level))
@@ -297,6 +310,29 @@ local function removebasedir(path, basedir)
   end
 end
 
+-- A function value names the place it was defined at: "@file.lua:12" for a
+-- chunk loaded from a file, "native" for a C function. This is the text the
+-- IDE turns into a link, and the same text the LuaUnit runner writes into a
+-- captured state, so both debuggers fill a value alike.
+local function describe(value)
+  if type(value) == "function" then
+    local info = debug.getinfo(value, "S")
+    if info then
+      if info.what == "C" then
+        return "native"
+      end
+      if type(info.source) == "string" then
+        if sub(info.source, 1, 1) == "@" and type(info.linedefined) == "number"
+            and info.linedefined > 0 then
+          return info.source .. ":" .. info.linedefined
+        end
+        return info.source
+      end
+    end
+  end
+  return select(2, pcall(tostring, value))
+end
+
 local function stack(start)
   local function vars(f)
     local func = debug.getinfo(f, "f").func
@@ -307,7 +343,7 @@ local function stack(start)
       local name, value = debug.getlocal(f, i)
       if not name then break end
       if string.sub(name, 1, 1) ~= '(' then
-        locals[name] = {value, select(2,pcall(tostring,value))}
+        locals[name] = {value, describe(value)}
       end
       i = i + 1
     end
@@ -316,7 +352,7 @@ local function stack(start)
     while true do
       local name, value = debug.getlocal(f, -i)
       if not name then break end
-      locals[name:gsub("%)$"," "..i..")")] = {value, select(2,pcall(tostring,value))}
+      locals[name:gsub("%)$"," "..i..")")] = {value, describe(value)}
       i = i + 1
     end
     -- get upvalues
@@ -325,7 +361,7 @@ local function stack(start)
     while func do -- check for func as it may be nil for tail calls
       local name, value = debug.getupvalue(func, i)
       if not name then break end
-      ups[name] = {value, select(2,pcall(tostring,value))}
+      ups[name] = {value, describe(value)}
       i = i + 1
     end
     return locals, ups
@@ -754,6 +790,8 @@ local function stringify_results(params, status, ...)
   params = params or {}
   if params.nocode == nil then params.nocode = true end
   if params.comment == nil then params.comment = 1 end
+  -- An evaluated table is sent with the source of every function it holds.
+  if params.functions == nil then params.functions = describe end
 
   local t = {}
   for i = 1, select('#', ...) do -- stringify each of the returned values

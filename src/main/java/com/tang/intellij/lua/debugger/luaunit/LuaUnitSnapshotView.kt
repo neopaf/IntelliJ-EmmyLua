@@ -21,6 +21,7 @@ import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
 import com.tang.intellij.lua.debugger.LuaDebuggerEditorsProvider
+import com.tang.intellij.lua.debugger.LuaFunctionSource
 import com.tang.intellij.lua.debugger.emmy.EmmyDebugStackFrame
 import com.tang.intellij.lua.debugger.emmy.LuaValueType
 import com.tang.intellij.lua.debugger.emmy.Stack
@@ -178,9 +179,10 @@ internal object LuaUnitSnapshotFrames {
         depth: Int = 0
     ): VariableValue {
         // A function knows where its text is: the value carries the place,
-        // so the "Jump to Source" of the tree can open it. The runner's own
-        // text (`@file:line`) is passed to the row as the link's text; the
-        // value text itself stays as the visible fallback, and the debugger's
+        // so the "Jump to Source" of the tree can open it. The text read by
+        // [LuaFunctionSource] (`file:line`, the same text the mobdebug
+        // debugger shows) is passed to the row as the link's text; the value
+        // text itself stays as the visible fallback, and the debugger's
         // presentation empties it only when the link is really made (see
         // [com.tang.intellij.lua.debugger.emmy.value.LuaXValue.present]).
         val function = value as? LuaUnitSnapshot.Value.Function
@@ -203,7 +205,7 @@ internal object LuaUnitSnapshotFrames {
     /** `VariableValue` puts the brackets around a non-string key by itself. A
      *  key may be any value (a global's key, an entry of a table): the kinds
      *  that have a readable form are shown by it, not as a generic `<key>` —
-     *  a function by its source (`@file.lua:line`, the same text its value
+     *  a function by its source (`file.lua:line`, the same text its value
      *  shows), a table by its size, and a cut value by the mark of the cut. */
     private fun nameText(name: LuaUnitSnapshot.Value): String = when (name) {
         is LuaUnitSnapshot.Value.Str -> name.value

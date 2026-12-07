@@ -18,6 +18,8 @@ package com.tang.intellij.lua.debugger.remote.value
 
 import com.intellij.xdebugger.frame.XValueNode
 import com.intellij.xdebugger.frame.XValuePlace
+import com.tang.intellij.lua.debugger.LuaFunctionSource
+import com.tang.intellij.lua.debugger.LuaSourceLink
 import com.tang.intellij.lua.lang.LuaIcons
 import org.luaj.vm2.LuaValue
 
@@ -34,6 +36,19 @@ class LuaRFunction(name: String) : LuaRValue(name) {
     }
 
     override fun computePresentation(xValueNode: XValueNode, xValuePlace: XValuePlace) {
-        xValueNode.setPresentation(LuaIcons.LOCAL_FUNCTION, type, data, false)
+        // mobdebug sends a function's place the way the state window's runner
+        // does (`file.lua:12` without the `@` marker, `native` for a C
+        // function), so the row is built the same way in both windows: the
+        // place is a link a plain click opens.
+        val source = LuaFunctionSource.parse(data)
+        var linked = false
+        val file = source.file
+        if (file != null && source.line > 0) {
+            val text = LuaFunctionSource.display(session.project, file, source.line)
+            linked = LuaSourceLink(text, session.project) { path, line ->
+                LuaSourceLink.positionOf(session.project, path, line)
+            }.addTo(xValueNode, file, source.line)
+        }
+        xValueNode.setPresentation(LuaIcons.LOCAL_FUNCTION, type, if (linked) "" else source.text, false)
     }
 }

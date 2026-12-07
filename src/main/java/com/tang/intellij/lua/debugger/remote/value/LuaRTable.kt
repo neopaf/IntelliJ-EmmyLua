@@ -80,10 +80,16 @@ class LuaRTable(name: String) : LuaRValue(name) {
                     //    tableValue = LuaRValue.create(myName, data as LuaValue, myName, process.session)
                     //////////
 
-                    val tableValue = tv
+                    val tableValue = tv as? LuaRTable
+                    if (tableValue == null) {
+                        // The name resolved to no table in that frame (it may
+                        // have gone out of scope): the row says so instead of
+                        // waiting for children that never come.
+                        node.setErrorMessage("nil")
+                        return
+                    }
                     val list = XValueChildrenList()
-                    val tbl = tableValue as? LuaRTable ?: return
-                    val table = tbl.data?.checktable()
+                    val table = tableValue.data?.checktable()
                     if (table != null)
                         for (key in table.keys()) {
                             val value = LuaRValue.create(key.toString(), table.get(key), "", session)

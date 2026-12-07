@@ -214,10 +214,11 @@ still describes the case below it.
   entries and 27 levels deep, and a run of three cases that took 50 000 nodes
   with 2.7 MB): those snapshots carry no truncated value. A key of a table
   that is not a string or a number is shown by its own text — a function by
-  its `@file.lua:line`, a table by its size — not as a generic `<key>`. The
+  its `file.lua:line` (`native` for a C function), a table by its size — not
+  as a generic `<key>`. The
   window is a snapshot, not a live session: nothing can be stepped or
   evaluated, and the same window is reused for the next failed case. A value
-  that names a place in the sources — a function's `@file.lua:line` — is a
+  that names a place in the sources — a function's `file.lua:line` — is a
   link in its own row: a plain click on it opens the place, so the context
   menu's *Jump to Source* and `F4` are not needed (both keep working). The
   place gets no "values inline" hint in the editor: the platform's hint only

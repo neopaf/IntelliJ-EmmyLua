@@ -23,9 +23,8 @@ import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.frame.XCompositeNode
 import com.intellij.xdebugger.frame.XStackFrame
 import com.intellij.xdebugger.frame.XValueChildrenList
-import com.intellij.xdebugger.impl.XSourcePositionImpl
+import com.tang.intellij.lua.debugger.LuaSourceLink
 import com.tang.intellij.lua.debugger.emmy.value.LuaXValue
-import com.tang.intellij.lua.psi.LuaFileUtil
 
 /**
  * @param process the live Emmy process of the frame, or null for a frame that
@@ -47,7 +46,7 @@ class EmmyDebugStackFrame @JvmOverloads constructor(
     private var evaluator: EmmyEvaluator? = null
     /** The position once it is known: a miss is not remembered — a file that
      *  is not in the VFS yet (a run that never opened it) becomes available
-     *  after the refresh below, and the next click must find it. */
+     *  after a refresh, and the next click must find it. */
     @Volatile
     private var knownPosition: XSourcePosition? = null
 
@@ -55,37 +54,14 @@ class EmmyDebugStackFrame @JvmOverloads constructor(
         return positionOf(data.file, data.line)
     }
 
-    /** The debug sources name a file, [LuaFileUtil.findFile] resolves a
-     *  relative one in the index, an absolute one is looked up in the file
-     *  system (a LuaUnit snapshot names files that way, and a file the IDE
-     *  has not seen yet is refreshed into the VFS instead of being missed). */
-    private fun resolveFile(path: String): com.intellij.openapi.vfs.VirtualFile? {
-        val project = project ?: return null
-        if (path.isEmpty()) return null
-        // An absolute path (a LuaUnit snapshot names files that way) is a
-        // file system lookup, not an index query: resolving it through the
-        // file index would be a slow operation on the EDT.
-        val absolute = path.startsWith("/") || path.contains("\\")
-        var file = if (absolute) {
-            com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByPath(path)
-        } else {
-            LuaFileUtil.findFile(project, path)
-        }
-        if (file == null && absolute) {
-            // A snapshot names a file the IDE may not have seen yet: refresh
-            // the path instead of reporting a frame without a position.
-            file = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
-                .refreshAndFindFileByPath(path)
-        }
-        return file
-    }
-
     /** The position of [line] (1-based, the way Lua reports it) in [path],
-     *  or null when the IDE does not have the file. */
+     *  or null when the IDE does not have the file.
+     *
+     *  <p>The place is resolved by [LuaSourceLink.positionOf] — the same
+     *  resolution the mobdebug debugger uses, so both debuggers open a place
+     *  alike. */
     fun positionOf(path: String, line: Int): XSourcePosition? {
-        if (line <= 0) return null
-        val file = resolveFile(path) ?: return null
-        return XSourcePositionImpl.create(file, line - 1)
+        return LuaSourceLink.positionOf(project, path, line)
     }
 
     init {
