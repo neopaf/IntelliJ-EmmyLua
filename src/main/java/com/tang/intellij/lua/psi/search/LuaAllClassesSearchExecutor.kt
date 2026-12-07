@@ -18,6 +18,7 @@ package com.tang.intellij.lua.psi.search
 
 import com.intellij.openapi.application.QueryExecutorBase
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.project.DumbService
 import com.intellij.util.Processor
 import com.tang.intellij.lua.ty.ITyClass
 import com.tang.intellij.lua.ty.createSerializedClass
@@ -28,12 +29,17 @@ import com.tang.intellij.lua.ty.createSerializedClass
  */
 class LuaAllClassesSearchExecutor : QueryExecutorBase<ITyClass, LuaAllClassesSearch.SearchParameters>() {
     override fun processQuery(searchParameters: LuaAllClassesSearch.SearchParameters, processor: Processor<in ITyClass>) {
-        ReadAction.nonBlocking<Unit> {
-            LuaShortNamesManager.getInstance(searchParameters.project).processClassNames(searchParameters.project, Processor { typeName ->
+        val project = searchParameters.project
+        // See LuaClassInheritorsSearchExecutor: the query is executed synchronously, so a
+        // NonBlockingReadAction with inSmartMode cannot wait and fails instead. Names come
+        // from a stub index, which is empty while the indexes are being built.
+        if (!DumbService.getInstance(project).canRunSmart())
+            return
+        ReadAction.compute<Unit, RuntimeException> {
+            LuaShortNamesManager.getInstance(project).processClassNames(project, Processor { typeName ->
                 //todo no TySerializedClass
                 processor.process(createSerializedClass(typeName))
             })
-            Unit
-        }.inSmartMode(searchParameters.project).executeSynchronously()
+        }
     }
 }
