@@ -16,6 +16,8 @@
 
 package com.tang.intellij.lua.debugger.luaunit
 
+import com.tang.intellij.lua.debugger.LuaFunctionSource
+
 /**
  * The Lua state at the moment a case failed, as the runner serialized it
  * (`emmylua_luaunit.lua`, the snapshot section).
@@ -91,11 +93,12 @@ class LuaUnitSnapshot(
         data class Ref(val id: Int) : Value()
 
         /**
-         * A function: [text] is its source the way the runner wrote it
-         * (`@file:line`, a `=name` chunk from `load`, `native` for a C
-         * function, empty), [file]/[line] are where its text
-         * is defined, when the source names a file chunk: what a click on
-         * the value in the state window jumps to.
+         * A function: [text] is its source the way it is shown — `file:line`
+         * for a chunk of a file (the runner's `@` marker is dropped by
+         * [LuaFunctionSource]), a `=name` chunk from `load`, `native` for a C
+         * function, or empty; [file]/[line] are where its text is defined,
+         * when the source names a file chunk: what a click on the value in
+         * the state window jumps to.
          */
         data class Function(val text: String, val file: String, val line: Int) : Value()
 
@@ -232,18 +235,14 @@ class LuaUnitSnapshot(
         /**
          * A function's source, as `debug.getinfo` wrote it: `@file:line` for
          * a chunk loaded from a file, `=string` for a `load`ed one, empty when
-         * unknown. Only a file chunk names a place worth jumping to.
+         * unknown. The text is read by [LuaFunctionSource] — the same reader
+         * the mobdebug debugger uses — so both windows show the place alike:
+         * no `@` marker, `native` for a C function. Only a file chunk names a
+         * place worth jumping to.
          */
         private fun functionOf(source: String, baseDir: String?): Value.Function {
-            if (!source.startsWith("@")) {
-                return Value.Function(source, "", 0)
-            }
-            // The line is the last `:number` tail; a Windows path has enough
-            // colons of its own, so only the tail is tried, never the middle.
-            val colon = source.lastIndexOf(':')
-            val line = if (colon > 1) source.substring(colon + 1).toIntOrNull() ?: 0 else 0
-            val path = if (line > 0) source.substring(1, colon) else source.substring(1)
-            return Value.Function(source, absolute(path, baseDir), line)
+            val parsed = LuaFunctionSource.parse(source)
+            return Value.Function(parsed.text, absolute(parsed.file ?: "", baseDir), parsed.line)
         }
 
         /** [file] as an absolute path, resolved against [baseDir] when relative. */

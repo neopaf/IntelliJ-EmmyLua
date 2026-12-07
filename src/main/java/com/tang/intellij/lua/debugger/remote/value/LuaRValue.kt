@@ -44,9 +44,22 @@ abstract class LuaRValue(name: String) : XNamedValue(name) {
 
     companion object {
 
+        /** The key the bundled mobdebug marks a function of an evaluated table
+         *  with: it is the way such a function carries where it is defined,
+         *  which a Lua value itself cannot tell (see `FUNCTION_SOURCE_KEY` of
+         *  `mobdebug.lua`). The value under it is the function's source. */
+        private const val FUNCTION_SOURCE_KEY = "_emmy_function_source"
+
         fun create(name: String, data: LuaValue, desc: String, session: XDebugSession): LuaRValue {
             var describe = desc
+            // A function of a table comes as a marker table, not as a function:
+            // it is the function itself, with its source under the key.
+            val marked = if (data.istable()) data.get(FUNCTION_SOURCE_KEY) else LuaValue.NIL
             val value: LuaRValue = when {
+                marked.isstring() -> {
+                    describe = marked.tojstring()
+                    LuaRFunction(name)
+                }
                 data.istable() -> LuaRTable(name)
                 data.isfunction() -> LuaRFunction(name)
                 data.isnil() -> {

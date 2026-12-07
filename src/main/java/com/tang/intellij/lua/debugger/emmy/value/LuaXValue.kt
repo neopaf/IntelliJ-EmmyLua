@@ -17,10 +17,10 @@
 package com.tang.intellij.lua.debugger.emmy.value
 
 import com.intellij.icons.AllIcons
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.intellij.xdebugger.frame.*
-import com.intellij.xdebugger.impl.ui.tree.nodes.XValueNodeImpl
+import com.tang.intellij.lua.debugger.LuaFunctionSource
+import com.tang.intellij.lua.debugger.LuaSourceLink
 import com.tang.intellij.lua.debugger.LuaXBoolPresentation
 import com.tang.intellij.lua.debugger.LuaXNumberPresentation
 import com.tang.intellij.lua.debugger.LuaXStringPresentation
@@ -32,8 +32,6 @@ import java.util.*
 
 abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebugStackFrame) : XValue() {
     companion object {
-        private val LOG = com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-
         fun create(v: VariableValue, frame: EmmyDebugStackFrame): LuaXValue {
             return when(v.valueTypeValue) {
                 LuaValueType.TSTRING -> StringXValue(v, frame)
@@ -89,6 +87,9 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
      * would not reach the node. When the row cannot carry a link — the node is
      * not a platform value node, or the row already has a link of its own —
      * the place stays the plain text of the value, so it is never lost.
+     *
+     * <p>The place is read and linked by [LuaSourceLink], the same one the
+     * mobdebug debugger uses: both stack buildings fill a value the same way.
      */
     protected fun present(
         node: XValueNode,
@@ -101,68 +102,13 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
         val file = value.sourceFile
         val line = value.sourceLine
         if (!file.isNullOrEmpty() && line > 0) {
-            linked = addHyperlink(node, sourceLink(file, line))
-            if (!linked) {
-                LOG.info("state link: ${node.javaClass.name} takes no second link")
-            }
+            val linkText = value.sourceLinkText?.ifEmpty { null }
+                ?: LuaFunctionSource.display(frame.project, file, line)
+            linked = LuaSourceLink(linkText, frame.project) { path, at -> frame.positionOf(path, at) }
+                .addTo(node, file, line)
         }
         node.setPresentation(icon, typeName, if (linked) "" else text, hasChildren)
     }
-
-    /**
-     * Adds [link] to the row of [node], when the row can take one.
-     *
-     * <p>A value node of the tree takes it directly ([XValueNodeImpl]) and the
-     * tree draws and dispatches the link itself. The 2026 platform instead
-     * builds a row from a presentation bridge: a node that only implements the
-     * value node interface and talks to the frontend over RPC
-     * (`XValuePresentationBridgeKt$computePresentation$…$valueNode…`). That
-     * bridge carries the link through its own `addAdditionalHyperlink`, a
-     * method its interface gained after 2025.3: it is called as the node's own
-     * method, since the plugin is compiled against the older interface.
-     */
-    private fun addHyperlink(node: XValueNode, link: XDebuggerTreeNodeHyperlink): Boolean {
-        val impl = node as? XValueNodeImpl
-        if (impl != null) {
-            // the platform keeps one link per row
-            if (impl.hasLinks()) return false
-            impl.addAdditionalHyperlink(link)
-            return true
-        }
-        val method = node.javaClass.methods.firstOrNull {
-            it.name == "addAdditionalHyperlink" && it.parameterCount == 1
-        } ?: return false
-        return runCatching {
-            method.invoke(node, link)
-        }.onFailure {
-            LOG.info("state link: ${it.javaClass.simpleName}: ${it.message}")
-        }.isSuccess
-    }
-
-    /** The row link of [file]:[line]: the platform's additional hyperlink that
-     *  opens the place on a plain click. */
-    private fun sourceLink(file: String, line: Int): XDebuggerTreeNodeHyperlink =
-        object : XDebuggerTreeNodeHyperlink(
-            value.sourceLinkText ?: ("@" + file.substringAfterLast('/').substringAfterLast('\\') + ":" + line)
-        ) {
-            override fun getLinkTooltip(): String = "Open $file:$line"
-
-            override fun onClick(event: java.awt.event.MouseEvent) {
-                val app = ApplicationManager.getApplication()
-                // The tree clicks on the EDT; a file lookup is not free, and
-                // a missing file is even refreshed into the VFS, so the jump
-                // is computed off the EDT and navigated back on it.
-                app.executeOnPooledThread {
-                    val navigable = frame.positionOf(file, line) ?: return@executeOnPooledThread
-                    app.invokeLater {
-                        val project = frame.project ?: return@invokeLater
-                        if (!project.isDisposed) {
-                            navigable.createNavigatable(project).navigate(true)
-                        }
-                    }
-                }
-            }
-        }
 }
 
 private object VariableComparator : Comparator<VariableValue> {
