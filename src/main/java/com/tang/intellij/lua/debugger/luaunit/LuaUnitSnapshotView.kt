@@ -41,8 +41,8 @@ class LuaUnitSnapshotProcess(
 
     override fun getEditorsProvider(): XDebuggerEditorsProvider = LuaDebuggerEditorsProvider()
 
-    /** Nothing to run, step through or evaluate: the toolbar keeps only the
-     *  actions that still make sense (stop and the jump to the shown frame). */
+    /** The toolbar is the platform's own: the window only adds the action that
+     *  runs the shown case under the debugger next to them. */
     override fun registerAdditionalActions(
         leftToolbar: com.intellij.openapi.actionSystem.DefaultActionGroup,
         topToolbar: com.intellij.openapi.actionSystem.DefaultActionGroup,
@@ -52,22 +52,6 @@ class LuaUnitSnapshotProcess(
             com.tang.intellij.lua.debugger.luaunit.LuaUnitSnapshots
                 .getInstance(session.project).debugAction
         )
-        // The toolbar may hold its own instances of the platform actions: an
-        // id-based walk removes them wherever they sit, nested groups included.
-        strip(topToolbar)
-        strip(leftToolbar)
-        strip(settings)
-    }
-
-    private fun strip(group: com.intellij.openapi.actionSystem.DefaultActionGroup) {
-        val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
-        for (child in group.childActionsOrStubs.toList()) {
-            if (manager.getId(child) in IMPOSSIBLE_ACTIONS) {
-                group.remove(child)
-            } else if (child is com.intellij.openapi.actionSystem.DefaultActionGroup) {
-                strip(child)
-            }
-        }
     }
 
     /**
@@ -89,32 +73,6 @@ class LuaUnitSnapshotProcess(
     override fun checkCanPerformCommands(): Boolean = false
 
     override fun checkCanInitBreakpoints(): Boolean = false
-
-    companion object {
-        /** The debugger actions a captured state cannot serve. */
-        private val IMPOSSIBLE_ACTIONS = listOf(
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.RESUME,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.PAUSE,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.STEP_OVER,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.STEP_INTO,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.SMART_STEP_INTO,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.FORCE_STEP_INTO,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.STEP_OUT,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.RUN_TO_CURSOR,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.FORCE_RUN_TO_CURSOR,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.MUTE_BREAKPOINTS,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.VIEW_BREAKPOINTS,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.EVALUATE_EXPRESSION,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.QUICK_EVALUATE_EXPRESSION,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.FOCUS_ON_BREAKPOINT,
-            com.intellij.xdebugger.impl.actions.XDebuggerActions.FOCUS_ON_FINISH,
-            // The run content's own actions: the window is a stopped state,
-            // there is nothing to rerun and no process to stop.
-            "Rerun",
-            "Restart",
-            "Stop"
-        )
-    }
 
     override fun sessionInitialized() {
         super.sessionInitialized()

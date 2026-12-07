@@ -567,7 +567,6 @@ class LuaUnitSnapshots(private val project: Project) :
                     descriptor
                 )
                 watchTabClose(descriptor)
-                stripRunActionsOfWindow(descriptor)
             }
             // The frames content is the window's subject: select it here and
             // keep selecting for a while — on a fresh session the tab is laid
@@ -584,7 +583,6 @@ class LuaUnitSnapshots(private val project: Project) :
                         // after the first tick: it is titled here too, or the
                         // tab keeps the plain case name.
                         runCatching { renameTab(it, title) }
-                        stripRunActionsOfWindow(it)
                     }
                     selectFramesLater(session, title = title)
                 }
@@ -789,42 +787,6 @@ class LuaUnitSnapshots(private val project: Project) :
                     selectFramesLater(session, attempt + 1, title)
                 }
             }, 150, java.util.concurrent.TimeUnit.MILLISECONDS)
-    }
-
-    /**
-     * Removes "Stop" (and the rerun actions) from the toolbars of the state
-     * window: the state is not a process, there is nothing to stop.
-     */
-    private fun stripRunActionsOfWindow(descriptor: com.intellij.execution.ui.RunContentDescriptor) {
-        val toolWindow = com.intellij.execution.ui.RunContentManager.getInstance(project)
-            .getToolWindowByDescriptor(descriptor)
-        stripRunActions(toolWindow?.component ?: descriptor.component)
-    }
-
-    private fun stripRunActions(component: java.awt.Component?) {
-        if (component is com.intellij.openapi.actionSystem.ActionToolbar) {
-            removeRunActions(component.actionGroup)
-            component.updateActionsImmediately()
-        }
-        if (component is java.awt.Container) {
-            for (child in component.components) {
-                stripRunActions(child)
-            }
-        }
-    }
-
-    private fun removeRunActions(group: com.intellij.openapi.actionSystem.ActionGroup) {
-        if (group !is com.intellij.openapi.actionSystem.DefaultActionGroup) {
-            return
-        }
-        val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
-        for (child in group.childActionsOrStubs.toList()) {
-            if (manager.getId(child) in RUN_ACTIONS) {
-                group.remove(child)
-            } else if (child is com.intellij.openapi.actionSystem.ActionGroup) {
-                removeRunActions(child)
-            }
-        }
     }
 
     /**
@@ -1102,7 +1064,6 @@ class LuaUnitSnapshots(private val project: Project) :
 
 
         /** The run actions a captured state cannot serve. */
-        private val RUN_ACTIONS = setOf("Stop", "Rerun", "Restart")
 
         /** What all the states of a run may take in the workspace file. */
         private const val MAX_BYTES = 32L * 1024 * 1024
