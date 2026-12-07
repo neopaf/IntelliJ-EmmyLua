@@ -2,7 +2,7 @@
 -- MobDebug -- Lua remote debugger
 -- Copyright 2011-20 Paul Kulchenko
 -- Based on RemDebug 1.0 Copyright Kepler Project 2005
--- copy of https://github.com/neopaf/MobDebug/tree/0.803paf3
+-- copy of https://github.com/neopaf/MobDebug/tree/0.803paf4
 --
 
 -- use loaded modules or load explicitly on those systems that require that
@@ -20,7 +20,7 @@ end)("os")
 
 local mobdebug = {
   _NAME = "mobdebug",
-  _VERSION = "0.803paf3",
+  _VERSION = "0.803paf4",
   _COPYRIGHT = "Paul Kulchenko",
   _DESCRIPTION = "Mobile Remote Debugger for the Lua programming language",
   port = os and os.getenv and tonumber((os.getenv("MOBDEBUG_PORT"))) or 8172,
@@ -136,7 +136,7 @@ local function q(s) return string.gsub(s, '([%(%)%.%%%+%-%*%?%[%^%$%]])','%%%1')
 
 -- The key that marks a nested function in a serialized table: the value under
 -- it is where the function is defined. A function of a table is sent as such
--- a marker (see `functions` in the serializer below), so the IDE shows the
+-- a marker (see `functions` in the serializer below), so a client can show the
 -- source of a table's function the way it shows the source of a frame value.
 local FUNCTION_SOURCE_KEY = "_emmy_function_source"
 
@@ -311,9 +311,9 @@ local function removebasedir(path, basedir)
 end
 
 -- A function value names the place it was defined at: "@file.lua:12" for a
--- chunk loaded from a file, "native" for a C function. This is the text the
--- IDE turns into a link, and the same text the LuaUnit runner writes into a
--- captured state, so both debuggers fill a value alike.
+-- chunk loaded from a file, "native" for a C function. This is the text a
+-- client turns into a link, and the same text the LuaUnit runner writes into
+-- a captured state of an IDE, so both fill a value alike.
 local function describe(value)
   if type(value) == "function" then
     local info = debug.getinfo(value, "S")
