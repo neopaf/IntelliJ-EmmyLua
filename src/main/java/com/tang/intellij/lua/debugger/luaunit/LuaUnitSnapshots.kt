@@ -28,7 +28,6 @@ import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugProcessStarter
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebuggerManager
-import com.intellij.xdebugger.impl.XDebugSessionImpl
 import com.intellij.xdebugger.impl.frame.XDebuggerFramesList
 import com.tang.intellij.lua.debugger.LuaExecutionStack
 import com.tang.intellij.lua.debugger.LuaSuspendContext
@@ -547,8 +546,6 @@ class LuaUnitSnapshots(private val project: Project) :
             val descriptor = descriptorOf(session)
             if (descriptor != null) {
                 hookFramesList(descriptor)
-                hideEvaluateField(session)
-                hideThreadsChooser(session)
                 renameTab(descriptor, title)
             }
             val caseKey = keyOf(currentFile, currentCaseName)
@@ -561,9 +558,6 @@ class LuaUnitSnapshots(private val project: Project) :
             )
             session.positionReached(LuaSuspendContext(stack))
             session.showExecutionPoint()
-            // The Variables panel builds its rows lazily, after the position:
-            // the evaluate field may not exist before this point.
-            hideEvaluateField(session)
             // A reused window may be behind another tab or hidden: the click
             // brings it to the front, as a click on the case of a live
             // debugger does.
@@ -585,7 +579,6 @@ class LuaUnitSnapshots(private val project: Project) :
                 if (!project.isDisposed) {
                     runCatching { selectFrames(session) }
                         .onFailure { log.warn("state frames not selected: ${it.message}", it) }
-                    hideEvaluateField(session)
                     descriptorOf(session)?.let {
                         // The content of a fresh session joins the tool window
                         // after the first tick: it is titled here too, or the
@@ -688,47 +681,6 @@ class LuaUnitSnapshots(private val project: Project) :
         return null
     }
 
-    /**
-     * Removes the "Evaluate expression / add a watch" row of the Variables
-     * panel: a captured state has no process, so there is nothing to evaluate.
-     *
-     * <p>The row belongs to the watches view of the session (it is created
-     * with that panel, not with the tab component), and looking for it in the
-     * tab component found nothing. A live debug session keeps its row — this
-     * window only.
-     */
-    private fun hideEvaluateField(session: XDebugSession) {
-        val impl = session as? XDebugSessionImpl ?: return
-        val tab = runCatching { impl.sessionTab }.getOrNull() ?: return
-        // The field is a private component of the watches view: it is not a
-        // part of the tree the tab exposes, so a walk over the components
-        // never reached it.
-        val watches = runCatching { tab.watchesView }.getOrNull()
-        // The field is the combo object, not a Swing component: the thing to
-        // hide is the component of its editor base.
-        val raw = watches?.let { fieldOf(it, "myEvaluateComboBox") }
-        val combo = (raw as? com.intellij.xdebugger.impl.ui.XDebuggerEditorBase)?.component
-        if (combo != null) {
-            hideRow(combo)
-        }
-    }
-
-    /**
-     * Hides the thread chooser above the frames: a captured state has one
-     * stack and one thread, and the combo only repeats that over the list.
-     */
-    private fun hideThreadsChooser(session: XDebugSession) {
-        val impl = session as? XDebugSessionImpl ?: return
-        val tab = runCatching { impl.sessionTab }.getOrNull() ?: return
-        val frames = runCatching { tab.framesView }.getOrNull() ?: return
-        val panel = fieldOf(frames, "myThreadsPanel") as? java.awt.Component ?: return
-        panel.isVisible = false
-        (panel.parent as? java.awt.Container)?.let {
-            it.revalidate()
-            it.repaint()
-        }
-    }
-
     /** A private field of [instance] by name, searched up its class hierarchy. */
     private fun fieldOf(instance: Any, name: String): Any? {
         var type: Class<*>? = instance.javaClass
@@ -744,18 +696,6 @@ class LuaUnitSnapshots(private val project: Project) :
             }
         }
         return null
-    }
-
-    /** Hides [combo] and the row it sits alone in. */
-    private fun hideRow(combo: java.awt.Component) {
-        combo.isVisible = false
-        var parent = combo.parent
-        while (parent is java.awt.Container && parent.componentCount == 1) {
-            parent.isVisible = false
-            parent = parent.parent
-        }
-        (parent as? java.awt.Container)?.revalidate()
-        (parent as? java.awt.Component)?.repaint()
     }
 
     /**
