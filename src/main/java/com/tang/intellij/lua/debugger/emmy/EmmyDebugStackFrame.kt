@@ -40,7 +40,12 @@ class EmmyDebugStackFrame @JvmOverloads constructor(
      *  process's own, and is given explicitly when there is no process (a
      *  LuaUnit snapshot). Read by the values of the frame: their source links
      *  navigate in this project. */
-    val project: Project? = process?.session?.project
+    val project: Project? = process?.session?.project,
+    /** True for the frame of a captured state that holds the globals of the
+     *  run, not a Lua function: its values are declared anywhere in the
+     *  project, so their place is looked up as a global's (see
+     *  [com.tang.intellij.lua.debugger.LuaVariableDeclarations]). */
+    val globals: Boolean = false
 ) : XStackFrame() {
     private val values = XValueChildrenList()
     private var evaluator: EmmyEvaluator? = null

@@ -151,7 +151,8 @@ internal object LuaUnitSnapshotFrames {
                         upvalueVariables = emptyList()
                     ),
                     null,
-                    project
+                    project,
+                    globals = true
                 )
             )
         }

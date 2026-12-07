@@ -19,7 +19,7 @@ package com.tang.intellij.lua.debugger.remote.value
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.frame.XNamedValue
 import com.intellij.xdebugger.frame.XNavigatable
-import com.tang.intellij.lua.debugger.LuaLocalDeclarations
+import com.tang.intellij.lua.debugger.LuaVariableDeclarations
 import org.luaj.vm2.LuaValue
 
 /**
@@ -41,11 +41,11 @@ abstract class LuaRValue(name: String) : XNamedValue(name) {
      * <p>A live value names no place of its own (unlike a function, whose text
      * is its definition), so the declarations visible from the line the frame
      * stopped at are searched for the value's name — by
-     * [LuaLocalDeclarations], the same lookup the state window's values use.
+     * [LuaVariableDeclarations], the same lookup the state window's values use.
      */
     override fun computeSourcePosition(xNavigable: XNavigatable) {
         val position = session.currentPosition ?: return
-        val declaration = LuaLocalDeclarations.positionOf(
+        val declaration = LuaVariableDeclarations.localPositionOf(
             session.project,
             position.file.path,
             position.line + 1,
