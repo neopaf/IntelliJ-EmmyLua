@@ -31,7 +31,8 @@ import com.tang.intellij.lua.debugger.emmy.VariableValue
 import com.tang.intellij.lua.lang.LuaIcons
 import java.util.*
 
-abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebugStackFrame) : XValue() {
+abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebugStackFrame) :
+    XNamedValue(value.nameValue) {
     companion object {
         fun create(v: VariableValue, frame: EmmyDebugStackFrame): LuaXValue {
             return when(v.valueTypeValue) {
@@ -44,10 +45,6 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
                 else -> AnyXValue(v, frame)
             }
         }
-    }
-
-    val name: String get() {
-        return value.nameValue
     }
 
     var parent: LuaXValue? = null
@@ -78,7 +75,14 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
         }
         if (frame.process != null) return
         val position = if (frame.globals) {
-            LuaVariableDeclarations.globalPositionOf(frame.project, name)
+            // The file of the frame first (no index, and the only place the
+            // platform can draw a hint), the whole project for the jump.
+            LuaVariableDeclarations.fileGlobalPositionOf(
+                frame.project,
+                frame.data.file,
+                frame.data.line,
+                name
+            ) ?: LuaVariableDeclarations.globalPositionOf(frame.project, name)
         } else {
             LuaVariableDeclarations.localPositionOf(
                 frame.project,
@@ -96,10 +100,26 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
      *  this before it computes the position for a hint ([XValue.computeInlineDebuggerData]
      *  — a hint is only made for [com.intellij.util.ThreeState.UNSURE]), and
      *  the captured values answer [com.intellij.util.ThreeState.NO]. Values of
-     *  a live frame keep the platform's own behaviour. */
+     *  a live frame keep the platform's own behaviour.
+     *
+     *  <p>The platform draws a hint only in the file of the current frame, so a
+     *  global of the "Test Globals" frame gets one only when the file the
+     *  test runs in declares it; a global of another file is found by the jump
+     *  alone ([computeSourcePosition]) and answers `NO` here — the index of
+     *  the whole project is not read while the tree of values is built. */
     override fun computeInlineDebuggerData(callback: XInlineDebuggerDataCallback): com.intellij.util.ThreeState {
         if (value.sourceFile != null) {
             return com.intellij.util.ThreeState.NO
+        }
+        if (frame.process == null && frame.globals) {
+            val position = LuaVariableDeclarations.fileGlobalPositionOf(
+                frame.project,
+                frame.data.file,
+                frame.data.line,
+                name
+            ) ?: return com.intellij.util.ThreeState.NO
+            callback.computed(position)
+            return com.intellij.util.ThreeState.YES
         }
         return super.computeInlineDebuggerData(callback)
     }
