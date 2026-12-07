@@ -20,7 +20,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.intellij.xdebugger.frame.*
 import com.tang.intellij.lua.debugger.LuaFunctionSource
-import com.tang.intellij.lua.debugger.LuaLocalDeclarations
+import com.tang.intellij.lua.debugger.LuaVariableDeclarations
 import com.tang.intellij.lua.debugger.LuaSourceLink
 import com.tang.intellij.lua.debugger.LuaXBoolPresentation
 import com.tang.intellij.lua.debugger.LuaXNumberPresentation
@@ -59,17 +59,11 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
      *
      * <p>A function names its own place: the runner carries its definition in
      * the snapshot, and the frame knows how the debug sources name files. A
-     * plain value of a captured state names nothing, so its place is the
-     * declaration of the variable visible from the frame's line — looked up by
-     * [LuaLocalDeclarations], the same lookup the mobdebug debugger makes for
-     * its live values. A live Emmy frame keeps the platform's own behaviour
-     * (its values never reach this branch).
-     *
-     * <p>The global frame of a snapshot is no exception: its values are keys of
-     * `_G`, and a match there means the test's file declares a local with the
-     * same name, not that the place of the global was found — a snapshot does
-     * not keep the latter. The place is still shown: it is the only place the
-     * name has in the sources.
+     * plain value of a captured state names nothing, so its place is looked up
+     * by [LuaVariableDeclarations]: a local of the frame's file for a value of
+     * a Lua function, the project-wide assignment for a value of the frame
+     * that holds the globals of the run. A live Emmy frame keeps the
+     * platform's own behaviour (its values never reach this branch).
      */
     override fun computeSourcePosition(xNavigatable: XNavigatable) {
         val file = value.sourceFile
@@ -83,12 +77,16 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
             return
         }
         if (frame.process != null) return
-        val position = LuaLocalDeclarations.positionOf(
-            frame.project,
-            frame.data.file,
-            frame.data.line,
-            name
-        ) ?: return
+        val position = if (frame.globals) {
+            LuaVariableDeclarations.globalPositionOf(frame.project, name)
+        } else {
+            LuaVariableDeclarations.localPositionOf(
+                frame.project,
+                frame.data.file,
+                frame.data.line,
+                name
+            )
+        } ?: return
         xNavigatable.setSourcePosition(position)
     }
 

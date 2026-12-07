@@ -20,9 +20,14 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiManager
+import com.intellij.util.Processor
 import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.impl.XSourcePositionImpl
+import com.tang.intellij.lua.Constants
+import com.tang.intellij.lua.psi.LuaClassMember
 import com.tang.intellij.lua.psi.LuaDeclarationTree
+import com.tang.intellij.lua.psi.search.LuaShortNamesManager
+import com.tang.intellij.lua.search.SearchContext
 
 /**
  * The place a variable of a stopped frame is declared at.
@@ -31,27 +36,27 @@ import com.tang.intellij.lua.psi.LuaDeclarationTree
  * inline") and open the place of a value by `F4`, and the platform asks a
  * value for that place through [com.intellij.xdebugger.frame.XValue.computeSourcePosition].
  * A function names its definition itself; a plain variable does not, so its
- * place is looked up here: the declarations of the line the frame stopped at
- * are walked up, and the one with the value's name is the answer.
+ * place is looked up here.
  *
- * <p>The mobdebug debugger does that for its live values and the state window
- * for the captured ones, so the lookup lives here once and neither keeps a
- * copy of the other.
+ * <p>A local lives in the file of its frame, above the line the frame stopped
+ * at: the declarations of that line are walked up, and the one with the
+ * value's name is the answer. A global lives wherever an assignment to it is,
+ * in any file of the project: its place is the one "Go To Declaration" of a
+ * global name opens (the `_G` member index). The caller knows which kind a
+ * value is, so only the matching lookup is made.
  *
- * <p>A name is only compared with the declarations around the frame's line:
- * for a global of the state window, whose key is just a name from `_G`, a
- * match still means "this file declares a local with that name" and not
- * "here is the place the global was created" — a snapshot does not keep the
- * latter.
+ * <p>The mobdebug debugger does the local one for its live values and the
+ * state window the matching one for the captured values, so the lookups live
+ * here once and neither debugger keeps a copy of the other.
  */
-object LuaLocalDeclarations {
+object LuaVariableDeclarations {
 
     /**
-     * The position of the declaration of [name] visible from [line] (1-based,
-     * the way Lua reports lines) in [file], or null when the name is not
-     * declared there or the IDE does not have the file.
+     * The position of the declaration of the local [name] visible from [line]
+     * (1-based, the way Lua reports lines) in [file], or null when the name is
+     * not declared there or the IDE does not have the file.
      */
-    fun positionOf(project: Project?, file: String, line: Int, name: String): XSourcePosition? {
+    fun localPositionOf(project: Project?, file: String, line: Int, name: String): XSourcePosition? {
         if (project == null || file.isEmpty() || line <= 0 || name.isEmpty()) {
             return null
         }
@@ -79,6 +84,33 @@ object LuaLocalDeclarations {
                 }
             }
             found
+        }
+    }
+
+    /**
+     * The position of the assignment that declares the global [name], in any
+     * file of the project, or null when no file assigns it.
+     *
+     * <p>The index is the one [com.tang.intellij.lua.psi.resolve] reads for a
+     * global name — the assignments of `_G` members — so the place is the one
+     * the editor opens from a use of the name.
+     */
+    fun globalPositionOf(project: Project?, name: String): XSourcePosition? {
+        if (project == null || name.isEmpty()) {
+            return null
+        }
+        return ApplicationManager.getApplication().runReadAction<XSourcePosition?> {
+            var found: LuaClassMember? = null
+            LuaShortNamesManager.getInstance(project).processMembers(
+                className = Constants.WORD_G,
+                fieldName = name,
+                context = SearchContext.get(project),
+                processor = Processor { member ->
+                    found = member
+                    false
+                }
+            )
+            found?.let { XSourcePositionImpl.createByElement(it) }
         }
     }
 }
