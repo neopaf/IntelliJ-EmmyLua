@@ -17,6 +17,7 @@
 package com.tang.intellij.lua.psi.search
 
 import com.intellij.openapi.application.ReadAction
+import com.intellij.openapi.project.DumbService
 import com.intellij.util.Processor
 import com.intellij.util.QueryExecutor
 import com.tang.intellij.lua.comment.psi.LuaDocTagClass
@@ -53,8 +54,16 @@ class LuaClassInheritorsSearchExecutor : QueryExecutor<LuaDocTagClass, LuaClassI
     }
 
     override fun execute(searchParameters: LuaClassInheritorsSearch.SearchParameters, processor: Processor<in LuaDocTagClass>): Boolean {
-        return ReadAction.nonBlocking<Boolean> {
+        // The query API is synchronous, so there is no way to wait for the smart mode here:
+        // a NonBlockingReadAction with inSmartMode would throw
+        // "Constraint inSmartMode cannot be satisfied" when it runs from a read action while
+        // the indexes are being built (the line marker pass does exactly that). Stub indexes
+        // cannot be queried in dumb mode anyway, and every highlighting pass is restarted once
+        // the project leaves dumb mode, so an empty result is enough.
+        if (!DumbService.getInstance(searchParameters.project).canRunSmart())
+            return true
+        return ReadAction.compute<Boolean, RuntimeException> {
             processInheritors(searchParameters, searchParameters.typeName, mutableSetOf(), processor)
-        }.inSmartMode(searchParameters.project).executeSynchronously()
+        }
     }
 }
