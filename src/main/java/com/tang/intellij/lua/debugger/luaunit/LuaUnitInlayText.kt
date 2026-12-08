@@ -36,6 +36,11 @@ import java.awt.FontMetrics
  * italic draws the LuaUnit ones italic too). A hint that invents its own
  * size stands out next to the platform's hints the same editor shows.
  *
+ * <p>A settings change must show the same minute it is made, the way the
+ * platform's own hints do it: renderers keep what [font] returned and call
+ * it again before every paint, comparing the instances — the same object
+ * while nothing changed, a new one the moment a setting did.
+ *
  * <p>The baseline must be the one the platform uses for the code itself.
  * `(height - metrics.height) / 2 + metrics.ascent` was that value while the
  * editor's line was exactly the font's height; 2026.2 keeps a leading the font
@@ -68,6 +73,11 @@ internal object LuaUnitInlayText {
      * family "Use editor font for inlay hints" picks, in the style the scheme
      * draws inline hints in — the value the platform's own hints are drawn
      * with, so both kinds read as one.
+     *
+     * <p>The same instance comes back while every setting stands — renderers
+     * compare it to see whether their metrics have grown stale; a new one the
+     * moment the editor font, its family, the inlay option or the UI font
+     * changed.
      */
     fun font(editor: Editor): Font {
         val scheme = editor.colorsScheme
@@ -75,15 +85,23 @@ internal object LuaUnitInlayText {
         val style = scheme.getAttributes(DefaultLanguageHighlighterColors.INLAY_DEFAULT)?.fontType
             ?: Font.PLAIN
         val editorFont = EditorSettingsExternalizable.getInstance().isUseEditorFontInInlays
+        val base = if (editorFont) EditorUtil.getEditorFont() else JBFont.label()
         val cached = cache[editor]
         if (cached != null && cached.size == size && cached.style == style &&
-            cached.editorFont == editorFont
+            cached.editorFont == editorFont && cached.family == base.family &&
+            cached.baseSize == base.size
         ) {
             return cached.font
         }
-        val base = if (editorFont) EditorUtil.getEditorFont() else JBFont.label()
         val font = base.deriveFont(style, size)
-        cache[editor] = Cached(size, style, editorFont, font)
+        cache[editor] = Cached(size, style, editorFont, base.family, base.size, font)
+        // A note of what a hint's font is made of: the size next to the
+        // editor's own shows at a glance whether the rule is followed.
+        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit").info(
+            "hint font: editor size=${scheme.editorFontSize2D}, " +
+                "useEditorFont=$editorFont, base=${base.family} ${base.size}, " +
+                "hint=style $style, size $size (${font.size2D})"
+        )
         return font
     }
 
@@ -96,12 +114,15 @@ internal object LuaUnitInlayText {
         val size: Float,
         val style: Int,
         val editorFont: Boolean,
+        val family: String?,
+        val baseSize: Int,
         val font: Font
     )
 
     /**
-     * The fonts of the live editors. A hint asks for its font on every paint,
-     * and the decision is four settings reads; the entry dies with its editor.
+     * The fonts of the live editors. A hint asks for its font before every
+     * paint, and the decision is a handful of settings reads; the entry dies
+     * with its editor.
      */
     private val cache = java.util.Collections.synchronizedMap(
         java.util.WeakHashMap<Editor, Cached>()

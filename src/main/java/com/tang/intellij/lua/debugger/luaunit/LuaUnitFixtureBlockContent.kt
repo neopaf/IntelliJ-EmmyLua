@@ -185,22 +185,48 @@ internal class Renderer(
     private val editor: Editor,
     private val parts: List<Part>,
     private val tooltip: String,
-    indent: String
+    indentText: String
 ) : EditorCustomElementRenderer {
 
-    private val font: Font = LuaUnitInlayText.font(editor)
-    private val metrics = editor.contentComponent.getFontMetrics(font)
-    private val lineHeight: Int = metrics.height + 1
-    // A tab has no width of its own in FontMetrics: it is expanded the way the
-    // editor expands it, or the block would start left of the declaration.
-    // The indent is the code's own room: it is measured with the editor font,
-    // not the smaller hint font, or the block would drift off the column its
-    // declaration starts in.
-    private val indentWidth: Int = indentPixelWidth(
+    // The hint's own font follows the settings: the renderer compares the
+    // instance with [LuaUnitInlayText.font] before every paint and adapts the
+    // moment it changes, the way the platform's own hints do it.
+    private var font: Font = LuaUnitInlayText.font(editor)
+    private var metrics = editor.contentComponent.getFontMetrics(font)
+    private var lineHeight: Int = metrics.height + 1
+    // The code's own room: the editor's font, not the smaller hint font, or
+    // the block would drift off the column its declaration starts in. A tab
+    // has no width of its own in FontMetrics: it is expanded the way the
+    // editor expands it.
+    private var indentWidth: Int = editorIndentWidth()
+    private val indentText: String = indentText
+
+    /**
+     * Takes the fonts of the moment: the same instance while nothing changed,
+     * a rebuild the moment a setting did. Returns true when the block has to
+     * be laid out again.
+     */
+    private fun sync(inlay: Inlay<*>? = null): Boolean {
+        val current = LuaUnitInlayText.font(editor)
+        if (current === font && indentWidth == editorIndentWidth()) {
+            return false
+        }
+        font = current
+        metrics = editor.contentComponent.getFontMetrics(font)
+        lineHeight = metrics.height + 1
+        indentWidth = editorIndentWidth()
+        // The width of every part and the height of every row changed with
+        // the font: the sizes the layout kept are stale.
+        laidOutWidth = -1
+        inlay?.update()
+        return true
+    }
+
+    private fun editorIndentWidth(): Int = indentPixelWidth(
         editor.contentComponent.getFontMetrics(
             editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
         ),
-        indent,
+        indentText,
         editor.settings.getTabSize(editor.project)
     )
 
@@ -213,6 +239,7 @@ internal class Renderer(
 
     /** Lays the parts out up to the editor's right margin line. */
     private fun layout() {
+        sync()
         val maxWidth = textWidth()
         if (laidOutWidth == maxWidth) {
             return
@@ -261,6 +288,10 @@ internal class Renderer(
         targetRegion: Rectangle,
         textAttributes: TextAttributes
     ) {
+        // A settings change shows itself the same minute: the sizes follow
+        // the settings, and update() tells the editor to lay the block out
+        // again with them.
+        sync(inlay)
         layout()
         val oldFont = g.font
         val oldColor = g.color

@@ -212,7 +212,7 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
             }
             return StatusPresentation(
                 parts,
-                LuaUnitInlayText.font(editor),
+                editor,
                 LuaUnitInlayText.baseline(editor)
             )
         }
@@ -269,20 +269,40 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
     /** One status line: coloured parts drawn side by side. */
     private class StatusPresentation(
         private val parts: List<Pair<String, Color>>,
-        private val font: Font,
+        private val editor: Editor,
         /** The line's own baseline, the one the platform draws the code at. */
         private val lineBaseline: Int = 0
     ) : BasePresentation() {
 
-        private val metrics = Canvas().getFontMetrics(font)
+        private var font: Font = LuaUnitInlayText.font(editor)
+        private var metrics = Canvas().getFontMetrics(font)
+
+        /**
+         * Takes the font of the moment: the same instance while nothing
+         * changed, a rebuild the moment a setting did.
+         */
+        private fun sync() {
+            val current = LuaUnitInlayText.font(editor)
+            if (current !== font) {
+                font = current
+                metrics = Canvas().getFontMetrics(font)
+            }
+        }
 
         override val width: Int
-            get() = parts.sumOf { metrics.stringWidth(it.first) } + GAP
+            get() {
+                sync()
+                return parts.sumOf { metrics.stringWidth(it.first) } + GAP
+            }
 
         override val height: Int
-            get() = metrics.height
+            get() {
+                sync()
+                return metrics.height
+            }
 
         override fun paint(g: Graphics2D, attributes: TextAttributes) {
+            sync()
             val oldFont = g.font
             val oldColor = g.color
             g.font = font

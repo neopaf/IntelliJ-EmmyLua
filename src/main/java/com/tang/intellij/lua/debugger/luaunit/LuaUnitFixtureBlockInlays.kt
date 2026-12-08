@@ -116,6 +116,25 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                     }
                 }
             )
+            // The editor font, the scheme and the inlay options shape every
+            // hint this package draws: a change must show the same minute it
+            // is made, not after the file is reopened. Its own blocks are
+            // rebuilt here; the daemon restart rebuilds the failure and
+            // status hints the same pass.
+            com.intellij.openapi.application.ApplicationManager.getApplication()
+                .messageBus.connect(project)
+                .subscribe(
+                    com.intellij.openapi.editor.colors.EditorColorsManager.TOPIC,
+                    object : com.intellij.openapi.editor.colors.EditorColorsListener {
+                        override fun globalSchemeChange(
+                            scheme: com.intellij.openapi.editor.colors.EditorColorsScheme?
+                        ) {
+                            refresh(project)
+                            com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
+                                .getInstance(project).restart()
+                        }
+                    }
+                )
         }
 
         /** Rebuilds the blocks of every editor of [file]. */

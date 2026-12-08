@@ -283,10 +283,10 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     iconOf(site.failure),
                     // The hint sits on the editor's own baseline, so it is
                     // drawn in the hints' own font — one point smaller than the
-                    // code, of the family the platform's setting picks: a font
-                    // of its own would put its text next to the platform's
-                    // hints looking out of place.
-                    LuaUnitInlayText.font(editor),
+                    // code, of the family the platform's setting picks; the
+                    // presentation takes the font itself every time it draws,
+                    // so a settings change shows itself at once.
+                    editor,
                     // An inline hint is given the whole height of the line and
                     // must centre itself in it, not in its own smaller box.
                     if (top) 0 else editor.lineHeight,
@@ -634,7 +634,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
      */
     private class FailurePresentation(
         private val icon: javax.swing.Icon,
-        private val font: java.awt.Font,
+        private val editor: Editor,
         private val rowHeight: Int = 0,
         /**
          * The line's own baseline, taken from the editor: the platform draws
@@ -686,9 +686,28 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         private val leftCount: Int = if (values == null) 0 else
             listOf(values.common, values.expected).count { it.isNotEmpty() }
 
-        private val boldFont: java.awt.Font = font.deriveFont(font.style or java.awt.Font.BOLD)
-        private val metrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(font)
-        private val boldMetrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(boldFont)
+        private var font: java.awt.Font = LuaUnitInlayText.font(editor)
+        private var boldFont: java.awt.Font = font.deriveFont(font.style or java.awt.Font.BOLD)
+        private var metrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(font)
+        private var boldMetrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(boldFont)
+
+        /**
+         * Takes the fonts of the moment: the same instance while nothing
+         * changed, a rebuild the moment a setting did. Returns true when the
+         * drawn text has to be measured again.
+         */
+        private fun sync(): Boolean {
+            val current = LuaUnitInlayText.font(editor)
+            if (current === font) {
+                return false
+            }
+            font = current
+            boldFont = font.deriveFont(font.style or java.awt.Font.BOLD)
+            metrics = java.awt.Canvas().getFontMetrics(font)
+            boldMetrics = java.awt.Canvas().getFontMetrics(boldFont)
+            inkCache.clear()
+            return true
+        }
 
         /** Some icons ask for the component they paint into. */
         private val component = JPanel()
@@ -758,20 +777,31 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         val suffixStart: Int get() = width - suffixWidth
 
         override val width: Int
-            get() = indent + if (segments.isNotEmpty()) {
-                prefixWidth + valuesWidth + 2 + iconWidth + 2 + suffixWidth
-            } else {
-                prefixWidth + iconWidth + 2 + labelWidth + suffixWidth
+            get() {
+                sync()
+                return indent + if (segments.isNotEmpty()) {
+                    prefixWidth + valuesWidth + 2 + iconWidth + 2 + suffixWidth
+                } else {
+                    prefixWidth + iconWidth + 2 + labelWidth + suffixWidth
+                }
             }
 
         private val boxHeight: Int get() = maxOf(rowHeight, maxOf(metrics.height, iconHeight))
 
-        override val height: Int get() = boxHeight
+        override val height: Int
+            get() {
+                sync()
+                return boxHeight
+            }
 
         override fun paint(
             g: java.awt.Graphics2D,
             attributes: com.intellij.openapi.editor.markup.TextAttributes
         ) {
+            // A settings change shows itself the same minute: the text below
+            // is drawn with the fonts of the moment, not the ones the hint was
+            // born with.
+            sync()
             val oldColor = g.color
             val oldFont = g.font
             val baseline = LuaUnitInlayText.baseline(metrics, boxHeight, lineBaseline)
