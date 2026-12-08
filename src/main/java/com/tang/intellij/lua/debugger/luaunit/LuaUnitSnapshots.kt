@@ -504,13 +504,11 @@ class LuaUnitSnapshots(private val project: Project) :
             )
             session = started
             // The newer platform is in split debugger mode: the deprecated
-            // `runContentDescriptor` does not return there — it throws. The
-            // contents are matched by name instead, on every platform.
-            descriptor = (runCatching { started.runContentDescriptor }.getOrNull()
-                ?: com.intellij.execution.ui.RunContentManager.getInstance(project)
-                    .allDescriptors.firstOrNull { it.displayName == started.sessionName })
-                ?: com.intellij.execution.ui.RunContentManager.getInstance(project)
-                    .allDescriptors.lastOrNull()
+            // `runContentDescriptor` must not be called there at all — it logs
+            // the error before it throws. The content is matched by the name
+            // the session was started with, on every platform.
+            descriptor = com.intellij.execution.ui.RunContentManager.getInstance(project)
+                .allDescriptors.firstOrNull { it.displayName == started.sessionName }
             started.setPauseActionSupported(false)
             update(started, snapshot, fallback)
         } catch (e: ExecutionException) {
@@ -601,10 +599,9 @@ class LuaUnitSnapshots(private val project: Project) :
     private fun descriptorOf(session: XDebugSession): com.intellij.execution.ui.RunContentDescriptor? {
         val all = com.intellij.execution.ui.RunContentManager.getInstance(project).allDescriptors
         descriptor?.takeIf { candidate -> all.any { it === candidate } }?.let { return it }
-        // Split debugger mode: the deprecated getter throws instead of
-        // returning — guard it and fall back to the content found by name.
-        runCatching { session.runContentDescriptor }.getOrNull()
-            ?.takeIf { found -> all.any { it === found } }?.let { return it }
+        // Split debugger mode: the session has no single run content
+        // descriptor — the deprecated getter logs an error and throws — so the
+        // content is found by the name the session was started with.
         return all.firstOrNull { it.displayName == session.sessionName }
     }
 
