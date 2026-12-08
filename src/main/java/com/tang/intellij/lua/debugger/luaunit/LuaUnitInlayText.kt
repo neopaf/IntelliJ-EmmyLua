@@ -16,12 +16,25 @@
 
 package com.tang.intellij.lua.debugger.luaunit
 
+import com.intellij.openapi.editor.DefaultLanguageHighlighterColors
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.ex.EditorSettingsExternalizable
+import com.intellij.openapi.editor.ex.util.EditorUtil
+import com.intellij.util.ui.JBFont
+import java.awt.Font
 import java.awt.FontMetrics
 
 /**
- * The vertical anchor every LuaUnit hint draws its text at: the baseline of the
- * line the hint belongs to.
+ * The look every LuaUnit hint is drawn with: the baseline of the line it
+ * belongs to and the font of an inlay hint.
+ *
+ * <p>The font is the platform's own rule for inlay hints, not the editor's
+ * font as is: one point smaller than the editor font (never below one), in
+ * the family the setting "Use editor font for inlay hints" picks — the
+ * editor's own when it is on, the UI label font otherwise — and in the
+ * style the color scheme gives its "Inline hints" (a scheme that draws them
+ * italic draws the LuaUnit ones italic too). A hint that invents its own
+ * size stands out next to the platform's hints the same editor shows.
  *
  * <p>The baseline must be the one the platform uses for the code itself.
  * `(height - metrics.height) / 2 + metrics.ascent` was that value while the
@@ -35,7 +48,9 @@ internal object LuaUnitInlayText {
 
     /**
      * The baseline of a line: the editor's own ascent — the value it draws its
-     * text at, whatever leading the platform keeps.
+     * text at, whatever leading the platform keeps. A hint drawn inline on a
+     * line sits at it; a block element, whose rows are its own, centres its
+     * text in a row instead.
      */
     fun baseline(editor: Editor): Int = editor.ascent
 
@@ -47,4 +62,48 @@ internal object LuaUnitInlayText {
      */
     fun baseline(metrics: FontMetrics, boxHeight: Int, ascent: Int = 0): Int =
         if (ascent > 0) ascent else (boxHeight - metrics.height) / 2 + metrics.ascent
+
+    /**
+     * The font of a hint: one point smaller than the editor font, of the
+     * family "Use editor font for inlay hints" picks, in the style the scheme
+     * draws inline hints in — the value the platform's own hints are drawn
+     * with, so both kinds read as one.
+     */
+    fun font(editor: Editor): Font {
+        val scheme = editor.colorsScheme
+        val size = maxOf(1f, scheme.editorFontSize2D - 1f)
+        val style = scheme.getAttributes(DefaultLanguageHighlighterColors.INLAY_DEFAULT)?.fontType
+            ?: Font.PLAIN
+        val editorFont = EditorSettingsExternalizable.getInstance().isUseEditorFontInInlays
+        val cached = cache[editor]
+        if (cached != null && cached.size == size && cached.style == style &&
+            cached.editorFont == editorFont
+        ) {
+            return cached.font
+        }
+        val base = if (editorFont) EditorUtil.getEditorFont() else JBFont.label()
+        val font = base.deriveFont(style, size)
+        cache[editor] = Cached(size, style, editorFont, font)
+        return font
+    }
+
+    /** The metrics of [font], measured the way the editor component measures. */
+    fun metrics(editor: Editor): FontMetrics =
+        editor.contentComponent.getFontMetrics(font(editor))
+
+    /** One entry of the font cache: what the font was derived from. */
+    private class Cached(
+        val size: Float,
+        val style: Int,
+        val editorFont: Boolean,
+        val font: Font
+    )
+
+    /**
+     * The fonts of the live editors. A hint asks for its font on every paint,
+     * and the decision is four settings reads; the entry dies with its editor.
+     */
+    private val cache = java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<Editor, Cached>()
+    )
 }

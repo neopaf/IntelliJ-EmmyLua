@@ -190,8 +190,8 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 val offset = insertionOffset(element.containingFile, document, site.line)
                 // One presentation for the whole hint. Three elements at one
                 // offset are laid out by the platform on its own terms (the
-                // last one may hide the others), and the `-- ` prefix, the
-                // icon and the text must read as one mark anyway.
+                // last one may hide the others), and the gap, the icon and
+                // the text must read as one mark anyway.
                 //
                 // Only a failed assertion is a link: it opens the platform's
                 // list of the line's tests, so it is drawn in the scheme's link
@@ -282,17 +282,20 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 val presentation = FailurePresentation(
                     iconOf(site.failure),
                     // The hint sits on the editor's own baseline, so it is
-                    // measured with the editor's font: another font's ascent
-                    // would put it a couple of pixels above the line.
-                    editor.colorsScheme.getFont(
-                        com.intellij.openapi.editor.colors.EditorFontType.PLAIN
-                    ),
+                    // drawn in the hints' own font — one point smaller than the
+                    // code, of the family the platform's setting picks: a font
+                    // of its own would put its text next to the platform's
+                    // hints looking out of place.
+                    LuaUnitInlayText.font(editor),
                     // An inline hint is given the whole height of the line and
                     // must centre itself in it, not in its own smaller box.
                     if (top) 0 else editor.lineHeight,
                     if (top) 0 else LuaUnitInlayText.baseline(editor),
                     indentWidth,
-                    if (top) "-- " else " -- ",
+                    // The air between the code and a hint on its right; a
+                    // hint above a line starts in the line's own column and
+                    // needs none.
+                    if (top) "" else "  ",
                     label,
                     // Only a comparison underlines the difference it shows: an
                     // error() stays plain red, and only the count is a link.
@@ -341,10 +344,10 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         }
 
         /**
-         * How much width the hint of [site] takes, roughly: the `--`, the
-         * icon, the text (the shared and own parts of a comparison's values in
-         * the editor's own font, the actual one bold) and its suffix — the
-         * short name of the case or the count of the line.
+         * How much width the hint of [site] takes, roughly: the two spaces of
+         * air, the icon, the text (the shared and own parts of a comparison's
+         * values in the hint's own font, the actual one bold) and its suffix —
+         * the short name of the case or the count of the line.
          */
         private fun hintWidthOf(
             editor: Editor,
@@ -354,12 +357,12 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             count: Int,
             activeName: String?
         ): Int {
-            val plain = java.awt.Canvas().getFontMetrics(
-                editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
-            )
+            // The hint's own font, the one it is drawn in: measuring the text
+            // with the editor's larger one would send lines above needlessly.
+            val font = LuaUnitInlayText.font(editor)
+            val plain = java.awt.Canvas().getFontMetrics(font)
             val bold = java.awt.Canvas().getFontMetrics(
-                editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
-                    .deriveFont(java.awt.Font.BOLD)
+                font.deriveFont(font.style or java.awt.Font.BOLD)
             )
             val body = if (values == null) {
                 plain.stringWidth(label)
@@ -380,7 +383,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 0
             }
             // The icon of the status and the gaps around it.
-            return plain.stringWidth(" -- ") + 20 + body + suffix
+            return plain.stringWidth("  ") + 20 + body + suffix
         }
 
         /**
@@ -618,11 +621,11 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
     }
 
     /**
-     * One failure hint: the `-- ` of a Lua remark in the comment colour, the
-     * icon of the test tree and the text. A failed comparison draws its two
-     * values around the icon (`expected [icon] actual`), an `error()` its
-     * message; a line of several failures ends with `(N tests)`. A comparison
-     * is a link to its diff, an `error()` to its test.
+     * One failure hint: the air in front of it (two spaces on its line, none
+     * above one), the icon of the test tree and the text. A failed comparison
+     * draws its two values around the icon (`expected [icon] actual`), an
+     * `error()` its message; a line of several failures ends with `(N
+     * tests)`. A comparison is a link to its diff, an `error()` to its test.
      *
      * <p>The two values of a comparison usually share a key (`"id": 1` against
      * `"id": 2`): what they say the same is drawn dimmed, in the comment
@@ -641,7 +644,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
          */
         private val lineBaseline: Int = 0,
         private val indent: Int = 0,
-        private val prefix: String = " -- ",
+        private val prefix: String = "  ",
         private val label: String,
         private val link: Boolean,
         private val labelLink: Boolean = false,
@@ -683,7 +686,7 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
         private val leftCount: Int = if (values == null) 0 else
             listOf(values.common, values.expected).count { it.isNotEmpty() }
 
-        private val boldFont: java.awt.Font = font.deriveFont(java.awt.Font.BOLD)
+        private val boldFont: java.awt.Font = font.deriveFont(font.style or java.awt.Font.BOLD)
         private val metrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(font)
         private val boldMetrics: java.awt.FontMetrics = java.awt.Canvas().getFontMetrics(boldFont)
 

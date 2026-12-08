@@ -174,7 +174,7 @@ internal fun indentPixelWidth(
 }
 
 /**
- * Paints the block: `-- file1.json, file2.json, cca/... (12)`, wrapped over as
+ * Paints the block: `file1.json, file2.json, cca/... (12)`, wrapped over as
  * many lines as the editor is wide.
  *
  * <p>Every link is drawn with the hyperlink colour and an underline; the
@@ -188,13 +188,18 @@ internal class Renderer(
     indent: String
 ) : EditorCustomElementRenderer {
 
-    private val font: Font = editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
+    private val font: Font = LuaUnitInlayText.font(editor)
     private val metrics = editor.contentComponent.getFontMetrics(font)
     private val lineHeight: Int = metrics.height + 1
     // A tab has no width of its own in FontMetrics: it is expanded the way the
     // editor expands it, or the block would start left of the declaration.
+    // The indent is the code's own room: it is measured with the editor font,
+    // not the smaller hint font, or the block would drift off the column its
+    // declaration starts in.
     private val indentWidth: Int = indentPixelWidth(
-        metrics,
+        editor.contentComponent.getFontMetrics(
+            editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
+        ),
         indent,
         editor.settings.getTabSize(editor.project)
     )
@@ -215,7 +220,7 @@ internal class Renderer(
         laidOutWidth = maxWidth
         val result = ArrayList<Cell>(parts.size)
         var row = 0
-        var x = indentWidth + metrics.stringWidth(PREFIX)
+        var x = indentWidth
         for (part in parts) {
             val width = metrics.stringWidth(part.label)
             if (x > indentWidth && x + width > maxWidth) {
@@ -260,8 +265,6 @@ internal class Renderer(
         val oldFont = g.font
         val oldColor = g.color
         g.font = font
-        g.color = JBColor.GRAY
-        g.drawString(PREFIX, targetRegion.x + indentWidth, baseline(targetRegion, 0))
         for (cell in cells) {
             val row = cell.bounds.y / lineHeight
             val x = targetRegion.x + cell.bounds.x
@@ -281,7 +284,7 @@ internal class Renderer(
     }
 
     private fun baseline(targetRegion: Rectangle, row: Int): Int =
-        targetRegion.y + row * lineHeight + LuaUnitInlayText.baseline(editor)
+        targetRegion.y + row * lineHeight + LuaUnitInlayText.baseline(metrics, lineHeight)
 
     /** The link under the block-relative [x], [y], or null. */
     fun partAt(x: Int, y: Int): Part? {
@@ -303,7 +306,6 @@ internal class Renderer(
     private fun mutedColor(): Color = editor.colorsScheme.defaultForeground
 
     companion object {
-        private const val PREFIX = "-- "
         private const val GAP = 4
     }
 }

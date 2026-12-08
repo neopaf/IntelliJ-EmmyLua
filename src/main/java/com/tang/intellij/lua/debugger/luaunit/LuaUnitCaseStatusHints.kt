@@ -33,11 +33,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.ui.JBColor
-import com.intellij.util.ui.JBFont
 import com.tang.intellij.lua.psi.LuaLiteralExpr
 import com.tang.intellij.lua.psi.LuaTypes
 import java.awt.Canvas
 import java.awt.Color
+import java.awt.Font
 import java.awt.Graphics2D
 import java.nio.file.Path
 import javax.swing.JComponent
@@ -199,6 +199,9 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
             statuses: List<Pair<LuaUnitLineCases.ExpectedCase, LuaUnitTestState?>>
         ): BasePresentation {
             val parts = ArrayList<Pair<String, Color>>()
+            // Two spaces of air in front, the way every hint on the right of
+            // the code starts, so the text does not touch what it follows.
+            parts.add("  " to muted())
             parts.add("${statuses.size} cases: " to muted())
             for ((index, item) in statuses.withIndex()) {
                 if (index > 0) {
@@ -207,7 +210,11 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
                 parts.add(item.first.label + ": " to normal())
                 parts.add(statusText(item.second) to statusColor(item.second))
             }
-            return StatusPresentation(parts, LuaUnitInlayText.baseline(editor))
+            return StatusPresentation(
+                parts,
+                LuaUnitInlayText.font(editor),
+                LuaUnitInlayText.baseline(editor)
+            )
         }
 
         private fun tooltip(
@@ -262,11 +269,11 @@ class LuaUnitCaseStatusHints : InlayHintsProvider<NoSettings> {
     /** One status line: coloured parts drawn side by side. */
     private class StatusPresentation(
         private val parts: List<Pair<String, Color>>,
+        private val font: Font,
         /** The line's own baseline, the one the platform draws the code at. */
         private val lineBaseline: Int = 0
     ) : BasePresentation() {
 
-        private val font = JBFont.label()
         private val metrics = Canvas().getFontMetrics(font)
 
         override val width: Int
