@@ -117,7 +117,7 @@ internal object LuaUnitRelatedSymbols {
         val element: PsiElement,
         val group: String,
         val name: String,
-        val container: String,
+        val container: String?,
         val icon: javax.swing.Icon?
     )
 
@@ -154,7 +154,11 @@ internal object LuaUnitRelatedSymbols {
             psi,
             FIXTURES,
             file.name,
-            shownPath(project, file.path),
+            // The folder, not the file: the platform renders a related item as
+            // "name (container)", and the file path in the container would spell
+            // the very name the item already starts with (`some.json
+            // (tests/.../some.json)`).
+            shownFolder(project, file.path),
             // The icon of the file type: the fixture is a JSON or any other
             // file the case read, and the platform's own icon says which.
             file.fileType.icon
@@ -196,6 +200,16 @@ internal object LuaUnitRelatedSymbols {
     }
 
     /**
+     * The folder of the file at [path] as the list shows it, or null when the
+     * file sits in the project root (there is nothing to tell the reader then,
+     * and the platform keeps the name alone).
+     */
+    private fun shownFolder(project: Project, path: String): String? {
+        val parent = java.io.File(path).parent ?: return null
+        return shownPath(project, parent).ifEmpty { null }
+    }
+
+    /**
      * One line of the platform's list: the name of the test or of the fixture
      * and the file it lives in, instead of the raw PSI presentation.
      */
@@ -203,13 +217,13 @@ internal object LuaUnitRelatedSymbols {
         element: PsiElement,
         group: String,
         private val name: String,
-        private val container: String,
+        private val container: String?,
         private val icon: javax.swing.Icon?
     ) : GotoRelatedItem(element, group) {
 
         override fun getCustomName(): String = name
 
-        override fun getCustomContainerName(): String = container
+        override fun getCustomContainerName(): String? = container
 
         override fun getCustomIcon(): javax.swing.Icon? = icon
     }
