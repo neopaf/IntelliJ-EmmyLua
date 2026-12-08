@@ -16,10 +16,13 @@
 
 package com.tang.intellij.lua.debugger.luaunit
 
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.project.Project
 import com.intellij.xdebugger.XDebugProcess
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.evaluation.XDebuggerEditorsProvider
+import com.intellij.xdebugger.evaluation.XDebuggerEvaluator
 import com.tang.intellij.lua.debugger.LuaDebuggerEditorsProvider
 import com.tang.intellij.lua.debugger.LuaFunctionSource
 import com.tang.intellij.lua.debugger.emmy.EmmyDebugStackFrame
@@ -40,20 +43,42 @@ class LuaUnitSnapshotProcess(
     private val onStopped: (LuaUnitSnapshotProcess) -> Unit
 ) : XDebugProcess(session) {
 
-    override fun getEditorsProvider(): XDebuggerEditorsProvider = LuaDebuggerEditorsProvider()
+    override fun getEditorsProvider(): XDebuggerEditorsProvider =
+        LuaDebuggerEditorsProvider(evaluateFieldEnabled = false)
 
-    /** The toolbar is the platform's own: the window only adds the action that
-     *  runs the shown case under the debugger next to them. */
+    /** The toolbar is the platform's own, but a captured state can neither
+     *  run, step, break nor evaluate: of its actions the window keeps only
+     *  Stop (and the settings gear), and adds the action that runs the shown
+     *  case under the debugger next to it. */
     override fun registerAdditionalActions(
-        leftToolbar: com.intellij.openapi.actionSystem.DefaultActionGroup,
-        topToolbar: com.intellij.openapi.actionSystem.DefaultActionGroup,
-        settings: com.intellij.openapi.actionSystem.DefaultActionGroup
+        leftToolbar: DefaultActionGroup,
+        topToolbar: DefaultActionGroup,
+        settings: DefaultActionGroup
     ) {
+        keepOnlyStop(leftToolbar, settings)
+        keepOnlyStop(topToolbar, settings)
         topToolbar.add(
             com.tang.intellij.lua.debugger.luaunit.LuaUnitSnapshots
                 .getInstance(session.project).debugAction
         )
     }
+
+    /** Leaves only the platform's Stop in [group]; the settings menu is kept
+     *  wherever it sits, since it is the gear of the window, not an action of
+     *  the suspended state. Actions of a captured state are copies and stubs:
+     *  the id is asked from the action manager, which knows both. */
+    private fun keepOnlyStop(group: DefaultActionGroup, settings: DefaultActionGroup) {
+        val manager = ActionManager.getInstance()
+        for (child in group.childActionsOrStubs.toList()) {
+            if (child !== settings && manager.getId(child) != "Stop") {
+                group.remove(child)
+            }
+        }
+    }
+
+    /** A captured state has no process to evaluate against: the platform's
+     *  evaluate actions stay disabled (grey) in this window. */
+    override fun getEvaluator(): XDebuggerEvaluator? = null
 
     /**
      * The console of the state window repeats the output of the run: the

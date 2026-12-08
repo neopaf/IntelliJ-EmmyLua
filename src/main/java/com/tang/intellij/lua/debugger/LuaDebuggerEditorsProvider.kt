@@ -25,10 +25,14 @@ import com.tang.intellij.lua.lang.LuaFileType
 import com.tang.intellij.lua.psi.impl.LuaExprCodeFragmentImpl
 
 /**
- *
- * Created by TangZX on 2016/12/30.
+ * @param evaluateFieldEnabled whether the debugger tree offers its "evaluate
+ * expression / add a watch" row. A live process can evaluate, so the row is
+ * there by default; a captured state has no process to ask and turns it off
+ * for its own session only.
  */
-class LuaDebuggerEditorsProvider : XDebuggerEditorsProviderBase() {
+class LuaDebuggerEditorsProvider(
+    private val evaluateFieldEnabled: Boolean = true
+) : XDebuggerEditorsProviderBase() {
     override fun createExpressionCodeFragment(project: Project, text: String, context: PsiElement?, isPhysical: Boolean): PsiFile {
         val fragment = LuaExprCodeFragmentImpl(project,"fragment.lua", text, isPhysical)
         fragment.context = context
@@ -38,4 +42,6 @@ class LuaDebuggerEditorsProvider : XDebuggerEditorsProviderBase() {
     override fun getFileType(): FileType {
         return LuaFileType.INSTANCE
     }
+
+    override fun isEvaluateExpressionFieldEnabled(): Boolean = evaluateFieldEnabled
 }
