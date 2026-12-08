@@ -21,6 +21,26 @@ only); `EmmyLua/Intellij-EmmyLua2` is a different, unrelated project (read only)
 - Before creating, search the fork for an existing issue (`gh issue list
   --repo neopaf/IntelliJ-EmmyLua --state all --search "<words>"`) and reuse it
   instead of filing a duplicate.
+- **Every issue is mirrored as a Jira subtask of
+  [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010)** ("Lua: Тестовая
+  инфраструктура", project `HERMES`): issue type «Подзадача» (id `5`), parent
+  `HERMES-9010`, summary `[#<n>] <the issue title>`, description with the
+  GitHub link, the commits and the version it ships in. Create it right after
+  the issue, and add the resulting `HERMES-….` key to the issue body or a
+  comment, so the two trackers point at each other:
+
+  ```bash
+  ~/bin/jira api POST /rest/api/2/issue "$(python3 - <<'EOF'
+  import json
+  print(json.dumps({"fields": {
+      "project": {"key": "HERMES"},
+      "parent": {"key": "HERMES-9010"},
+      "issuetype": {"id": "5"},
+      "summary": "[#<n>] <title>",
+      "description": "GitHub: <url>\n\n<what was done, commits, version>"}}))
+  EOF
+  )"
+  ```
 
 ## An issue was filed in a foreign repository by mistake
 
@@ -61,7 +81,9 @@ works only inside one owner/organisation), so "move" means copy + close:
 агент сам проходит весь цикл, без отдельных «открой задачу» и «закрой задачу».
 
 1. **Создать задачу** в `neopaf/IntelliJ-EmmyLua` (сначала поиск дубликата, см.
-   выше): что сделано, что проверено в sandbox.
+   выше): что сделано, что проверено в sandbox. Сразу же **завести подзадачу
+   в [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010)** (`[#N]`, тип
+   «Подзадача», ссылка на issue), а ключ `HERMES-….` дописать в тело issue.
 2. **Открыть задачу**: перевести рабочее пространство на ветку с номером
    задачи (создать от актуального `master`, если её ещё нет), перенести туда
    правки этой задачи. Правки другой задачи с собой не тащить — спросить, что

@@ -33,8 +33,27 @@ Everything in this repository is done in **English**:
   `build/runit` sees as up to date. Ending on 2025.3 keeps the sandbox start
   from recompiling; the reverse order makes `build/runit` rebuild before every
   start.
-- Releasing (version bump, both artifacts, tag, GitHub release) is described in
-  the `release` skill.
+- Releasing (version bump, both artifacts, tag, GitHub release, and the
+  per-release GitHub milestone that is closed by it) is described in the
+  `release` skill. Every release has a milestone named after its tag, every
+  shipped issue sits in it, and new issues are filed into the open milestone of
+  the next release.
+
+## GitHub issues and Jira
+
+- Every GitHub issue of this repository is duplicated as a **subtask of
+  [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010)** ("Lua: Тестовая
+  инфраструктура"): issue type "Подзадача", parent `HERMES-9010`, the summary
+  starts with `[#<n>]`, the description links the GitHub issue and records the
+  commits (and the version the change ships in). The `issues` skill does it as
+  the first step of the issue cycle.
+- Every release writes a comment into
+  [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010) listing the
+  subtasks of the release as links, and the GitHub release notes carry the same
+  list, so both sides say what went into the version (the `release` skill).
+- The release ends with a push to the corporate mirror:
+  `git push vimpelcom master` and `git push vimpelcom v<ver>`
+  (`https://git.vimpelcom.ru/products/hermes/tools/intellij-emmylua.git`).
 - After building the plugin for a piece of work, **launch the sandbox** so the
   change can be tried by hand: `./gradlew runIde -DIDEA_VER=2025.3 --offline`
   (a long-running GUI, start it in the background and leave it running).
