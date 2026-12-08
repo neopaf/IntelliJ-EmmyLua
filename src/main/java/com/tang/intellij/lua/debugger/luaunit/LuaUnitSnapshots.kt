@@ -748,13 +748,42 @@ class LuaUnitSnapshots(private val project: Project) :
             }
             ?: return false
         if (frames.isSelected) {
+            // The window is reused for another case: the stack takes the focus
+            // again, as it does on a fresh one.
+            focusFrames(frames)
             return true
         }
         manager.setSelectedContent(frames)
         log.info("state frames content: '${frames.displayName}' selected")
+        focusFrames(frames)
         // Success: the reader owns the tab from here on — no more retries,
         // or an attempt would take the console back from under their click.
         return true
+    }
+
+    /**
+     * Puts the keyboard focus on the stack of the state window: the window is
+     * opened for the stack, and the editor the execution point is shown in
+     * must not keep the focus. The list is built with the content and takes
+     * the focus a moment later, so the request is repeated until it sticks.
+     */
+    private fun focusFrames(content: com.intellij.ui.content.Content, attempt: Int = 0) {
+        if (project.isDisposed || attempt > 6) {
+            return
+        }
+        val list = findFramesList(content.component) ?: return
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater {
+            if (project.isDisposed || !content.isSelected) {
+                return@invokeLater
+            }
+            if (list.isShowing && list.requestFocusInWindow()) {
+                return@invokeLater
+            }
+            com.intellij.util.concurrency.AppExecutorUtil.getAppScheduledExecutorService()
+                .schedule({
+                    focusFrames(content, attempt + 1)
+                }, 150, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
     }
 
     /**

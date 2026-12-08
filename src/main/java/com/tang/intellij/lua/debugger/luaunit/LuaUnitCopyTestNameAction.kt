@@ -34,10 +34,11 @@ import java.awt.datatransfer.StringSelection
  * description the tree shows in parentheses. A group copies its name without
  * the live "(N passed, ...)" counter.
  *
- * <p>Cmd+C works while the tree has the focus (the console installs a
- * TransferHandler for it), but a double-click on a case opens its declaration
- * and moves the focus to the editor — the shortcut then copies the editor,
- * not the tree. The context menu is always about the tree.
+ * <p>Cmd+C works while the tree has the focus: the console binds the active
+ * keymap's Copy shortcut to the tree (see [LuaUnitTestConsole]), so the tree
+ * copies this text rather than the global `$Copy`'s PSI reference. The context
+ * menu is always about the tree, even after a double-click on a case opened
+ * its declaration and moved the focus to the editor.
  */
 class LuaUnitCopyTestNameAction : AnAction("Copy Test Name", null, AllIcons.Actions.Copy) {
 
@@ -50,9 +51,10 @@ class LuaUnitCopyTestNameAction : AnAction("Copy Test Name", null, AllIcons.Acti
         event.presentation.isEnabled =
             model?.properties?.configuration is LuaUnitRunConfiguration
         // The menu says what it copies: a case keeps its own name, a group
-        // (a file, a section) is a group.
+        // (a file, a section) is a group, the root is the run's result line.
         event.presentation.text = when {
             selected == null -> "Copy Test Name"
+            selected.parent == null -> "Copy Test Result Summary"
             selected.isLeaf -> "Copy Test Name"
             else -> "Copy Test Group Name"
         }
@@ -61,21 +63,7 @@ class LuaUnitCopyTestNameAction : AnAction("Copy Test Name", null, AllIcons.Acti
     override fun actionPerformed(event: AnActionEvent) {
         val tree = SMTRunnerTestTreeView.SM_TEST_RUNNER_VIEW.getData(event.dataContext) ?: return
         val proxy = tree.selectedTest ?: return
-        val text = copyableText(proxy as SMTestProxy)
-        if (text.isEmpty()) {
-            return
-        }
-        CopyPasteManager.getInstance().setContents(StringSelection(text))
-    }
-
-    /** A case copies its LuaUnit name; a group drops the live "(N passed, ...)"
-     *  counter of its name. */
-    private fun copyableText(proxy: SMTestProxy): String {
-        if (proxy.isLeaf) {
-            proxy.getUserData(COPY_NAME)?.let { return it }
-        }
-        val shown = proxy.presentableName
-        return if (proxy.isLeaf) shown else shown.replace(Regex("""\s+\([^)]*\)$"""), "")
+        copyToClipboard(proxy as SMTestProxy)
     }
 
     companion object {
@@ -83,28 +71,53 @@ class LuaUnitCopyTestNameAction : AnAction("Copy Test Name", null, AllIcons.Acti
             com.intellij.openapi.util.Key.create("luaunit.copyName")
 
         /**
-         * What "Copy Test Name" puts on the clipboard for [case]: the name
-         * LuaUnit itself uses, with no class part and without the description
-         * the tree shows in parentheses.
-         *
-         * A declared case copies its function name taken from
-         * [LuaUnitNode.Case.name], never rebuilt from the display name: the
-         * tree drops the `test_` prefix for readability, but only when the
-         * prefix is there — a case declared as `testUnpackRadius` has no
-         * `test_` to drop, and `"test_" + displayName` would invent a second
-         * prefix.
-         *
-         * A generated case copies its data row's own name
-         * ([LuaUnitNode.Case.displayName]): the generator's `test_` prefix is
-         * part of the loop it was built in, not of the row, so it is not
-         * copied.
+         * The run's summary line, kept on the root node: the root is named
+         * "Lua tests — ...", but a copy of it is the summary alone.
          */
-        fun copyName(case: LuaUnitNode.Case): String =
-            if (case.generated) case.displayName else case.name.substringAfterLast('.')
+        private val SUMMARY: com.intellij.openapi.util.Key<String> =
+            com.intellij.openapi.util.Key.create("luaunit.summary")
 
-        /** Remembers [case]'s copyable name on its tree node. */
+        /** Puts the node's copyable text on the clipboard. */
+        fun copyToClipboard(proxy: SMTestProxy) {
+            val text = copyableText(proxy)
+            com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
+                .info("copy: '${text.take(160)}'")
+            if (text.isEmpty()) {
+                return
+            }
+            CopyPasteManager.getInstance().setContents(StringSelection(text))
+        }
+
+        /**
+         * What a copy of the node puts on the clipboard: a case its LuaUnit
+         * name (the declared one, or the data row's — never the description
+         * the tree shows in parentheses); a group its shown name without the
+         * live "(N passed, ...)" counter; the root the run's summary line
+         * (`2 tests failed, 520 passed  522 tests total`), the same wording
+         * the status line uses, with no "Lua tests" prefix.
+         */
+        fun copyableText(proxy: SMTestProxy): String {
+            if (proxy.isLeaf) {
+                proxy.getUserData(COPY_NAME)?.let { return it }
+            } else {
+                proxy.getUserData(SUMMARY)?.let { return it }
+            }
+            val shown = proxy.presentableName
+            return if (proxy.isLeaf) shown else shown.replace(Regex("""\s+\([^)]*\)$"""), "")
+        }
+
+        /** Remembers the run's summary line on the root node, for a copy. */
+        fun rememberSummary(proxy: SMTestProxy, summary: String) {
+            proxy.putUserData(SUMMARY, summary)
+        }
+
+        /**
+         * Remembers the name the tree paints for [case] on its node: the copy
+         * puts exactly what the reader sees on the clipboard, never the full
+         * LuaUnit name the proxy keeps for the platform.
+         */
         fun remember(proxy: SMTestProxy, case: LuaUnitNode.Case) {
-            proxy.putUserData(COPY_NAME, copyName(case))
+            proxy.putUserData(COPY_NAME, case.displayName)
         }
 
         /** The copyable name of a case node, if it has one. */

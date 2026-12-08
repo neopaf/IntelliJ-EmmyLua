@@ -16,17 +16,10 @@
 
 package com.tang.intellij.lua.debugger.luaunit
 
-import com.intellij.codeInsight.intention.HighPriorityAction
-import com.intellij.codeInsight.intention.IntentionAction
-import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
 import com.intellij.navigation.GotoRelatedItem
 import com.intellij.navigation.GotoRelatedProvider
-import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DataContext
-import com.intellij.openapi.actionSystem.ex.ActionUtil
-import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.PsiElement
@@ -52,18 +45,6 @@ internal object LuaUnitRelatedSymbols {
 
     /** The group name of the fixtures in the platform's list. */
     private const val FIXTURES = "Fixtures"
-
-    /** The id of the platform's action, as declared in its plugin.xml. */
-    private const val GOTO_RELATED = "GotoRelated"
-
-    /**
-     * Opens the platform's "Related Symbol" list over [editor]: the same list
-     * a click on a failure hint opens and the entry of Show Context Actions.
-     */
-    fun open(project: Project, editor: Editor) {
-        val action = ActionManager.getInstance().getAction(GOTO_RELATED) ?: return
-        ActionUtil.invokeAction(action, editor.contentComponent, ActionPlaces.INTENTION_MENU, null, null)
-    }
 
     /**
      * Everything [line] (1-based) of [file] relates to, in the platform's
@@ -252,51 +233,6 @@ class LuaUnitGotoRelatedProvider : GotoRelatedProvider() {
         val project = context.getData(CommonDataKeys.PROJECT) ?: return emptyList()
         val editor = context.getData(CommonDataKeys.EDITOR) ?: return emptyList()
         val file = context.getData(CommonDataKeys.PSI_FILE) ?: return emptyList()
-        val offset = editor.caretModel.offset
-        if (offset < 0 || offset > editor.document.textLength) {
-            return emptyList()
-        }
-        val line = editor.document.getLineNumber(offset) + 1
-        return LuaUnitRelatedSymbols.at(project, file, line, offset)
-    }
-}
-
-/**
- * The line's tests and fixtures in Show Context Actions (`Alt+Enter`): the
- * platform's own "Related Symbol" list is opened, never a popup of the plugin.
- *
- * <p>Available only when the line has something to relate to, so the menu stays
- * what it was everywhere else.
- */
-class LuaUnitShowRelatedSymbolIntention : IntentionAction, HighPriorityAction {
-
-    override fun getText(): String = "Show Related Symbol..."
-
-    override fun getFamilyName(): String = text
-
-    override fun startInWriteAction(): Boolean = false
-
-    // The action opens a window: a preview of the edit it would make does not
-    // exist, and asking for one leaves the platform's "Loading..." panel
-    // hanging next to the menu.
-    override fun generatePreview(project: Project, editor: Editor, file: PsiFile): IntentionPreviewInfo =
-        IntentionPreviewInfo.EMPTY
-
-    override fun isAvailable(project: Project, editor: Editor, file: PsiFile): Boolean =
-        items(project, editor, file).isNotEmpty()
-
-    override fun invoke(project: Project, editor: Editor?, file: PsiFile?) {
-        if (editor == null || file == null) {
-            return
-        }
-        LuaUnitRelatedSymbols.open(project, editor)
-    }
-
-    private fun items(
-        project: Project,
-        editor: Editor,
-        file: PsiFile
-    ): List<GotoRelatedItem> {
         val offset = editor.caretModel.offset
         if (offset < 0 || offset > editor.document.textLength) {
             return emptyList()

@@ -179,14 +179,9 @@
             <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffIntention</className>
         </intentionAction>
         <!-- The line's tests and fixtures through the platform's own list: the
-             plugin's "Show Test(s)" and "Show Fixture(s)" entries are gone. The
-             intention is registered for every language: a fixture file has no
-             Lua in it. -->
-        <intentionAction>
-            <language/>
-            <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowRelatedSymbolIntention</className>
-        </intentionAction>
+             plugin's "Show Test(s)" and "Show Fixture(s)" entries are gone, and
+             no intention repeats the list in Show Context Actions — it is the
+             editor's "Go To | Related Symbol..." entry, which prints its key. -->
         <intentionAction>
             <language>Lua</language>
             <category>Lua</category>
@@ -368,39 +363,43 @@
     <actions>
         <!-- The context menu of the tests tree: Copy Test Name works even
              after a double-click moved the focus to the editor. Its shortcut
-             is inherited from $Copy with use-shortcut-of: the platform prints
-             it next to the menu item, and KeymapManager owns the registered
-             action's shortcut set. While the tree has the focus the same keys
-             are bound to a separate, never-registered instance of this action
-             (see LuaUnitTestConsole), so the tree copies the test name rather
-             than the global $Copy's PSI reference. -->
+             is inherited from $Copy with use-shortcut-of, the way the
+             platform's own Test Tree entries borrow their keys. While the tree
+             has the focus the same keys are bound to a separate,
+             never-registered instance of this action (see LuaUnitTestConsole),
+             so the tree copies the test name rather than the global $Copy's
+             PSI reference. -->
         <!-- The failures of the line under the cursor as tests: the platform's
              "Related Symbol" list (LuaUnitGotoRelatedProvider) answers for the
              tests and fixtures of a line, so no plugin entry duplicates it. -->
         <!-- The diff of a failed comparison in the root of the editor's
              context menu: a line the hint marks offers it right where the
-             reader looks, and the key is the IDE's own Show Diff. Away from
-             such a line the item is hidden, so the menu stays what it was. -->
+             reader looks. Its key is inherited from the IDE's own Show Diff
+             with use-shortcut-of, the way the platform's openAssertEqualsDiff
+             borrows that key: the Keymap prints "inherited from Show Diff",
+             a user's remapping of Show Diff moves this item with it, and no
+             plugin shortcut sits on the key. Away from such a line the item
+             is hidden, so the menu stays what it was. -->
         <action id="LuaUnit.ShowDiff"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffAction"
                 text="Show Diff"
-                description="Show the diff of the failure marked on this line">
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta D"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta D"/>
-            <keyboard-shortcut keymap="$default" first-keystroke="control D"/>
+                description="Show the diff of the failure marked on this line"
+                use-shortcut-of="Diff.ShowDiff">
             <add-to-group group-id="EditorPopupMenu"
                           anchor="before" relative-to-action="CompareClipboardWithSelection"/>
         </action>
+        <!-- The state of the selected case borrows the key of the platform's
+             "Show Intention Actions" (Alt+Enter): intentions do not work in a
+             JTree, so the platform's action is unavailable there and the key
+             reaches this item. The Keymap prints "inherited from Show
+             Intention Actions", and a key of its own can be assigned in
+             Settings | Keymap. The item is enabled only while the tree shows a
+             case with a captured state. -->
         <action id="LuaUnit.ShowState"
                 class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowStateAction"
                 text="Show State at Failure"
-                description="Open the Lua state the selected test had at the moment of the failure">
-            <!-- F4 is the platform's "Jump to Source"; the action is enabled
-                 only while the tree shows a case with a captured state, so
-                 everywhere else the key keeps its own meaning. -->
-            <keyboard-shortcut keymap="$default" first-keystroke="F4"/>
-            <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="F4"/>
-            <keyboard-shortcut keymap="Mac OS X" first-keystroke="F4"/>
+                description="Open the Lua state the selected test had at the moment of the failure"
+                use-shortcut-of="ShowIntentionActions">
             <add-to-group group-id="TestTreePopupMenu" anchor="first"/>
         </action>
         <action id="LuaUnit.CopyTestName"

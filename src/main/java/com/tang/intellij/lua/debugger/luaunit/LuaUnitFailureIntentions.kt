@@ -24,10 +24,11 @@ import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFile
 
 /**
- * The hint's two targets in Show Context Actions (`Alt+Enter`) on the line of a
- * failure: the diff of the case and the tests of the line.
+ * The diff of the hint's failure in Show Context Actions (`Alt+Enter`) on the
+ * line of a failure. The tests of the line are the platform's own "Related
+ * Symbol" list (see LuaUnitRelatedSymbols) and have no intention of theirs.
  *
- * <p>Away from such a line the intentions are not available, so the menu stays
+ * <p>Away from such a line the intention is not available, so the menu stays
  * what it was.
  */
 abstract class LuaUnitFailureIntention(
