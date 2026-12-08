@@ -30,8 +30,9 @@ only); `EmmyLua/Intellij-EmmyLua2` is a different, unrelated project (read only)
   also linked into the subtask's **links** — a web link through
   `POST /rest/api/2/issue/<KEY>/remotelink`, never repeated in the text (no URL
   and no `#N` in the description). Create it right after the issue, and add the
-  resulting `HERMES-….` key to the issue body or a comment, so the two
-  trackers point at each other:
+  resulting `HERMES-….` key to the issue body or a comment **as plain text** —
+  a `beeline.ru` URL never appears in GitHub — so the two trackers point at each
+  other:
 
   ```bash
   KEY=$(~/bin/jira api POST /rest/api/2/issue "$(python3 - <<'EOF'

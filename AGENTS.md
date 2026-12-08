@@ -50,6 +50,10 @@ Everything in this repository is done in **English**:
   subtask's **links** (a web link, `POST /rest/api/2/issue/<KEY>/remotelink`)
   and **never repeated in its text** — neither the URL nor `#N`. The `issues`
   skill does it as the first step of the issue cycle.
+- **A `beeline.ru` link never appears in GitHub** — not in an issue, a comment,
+  a PR, the release notes or a commit. The Jira subtask is named in the GitHub
+  issue by its key as plain text (`HERMES-1234`), never as a URL or a markdown
+  link: the tracker is internal, GitHub is not.
 - Other GitHub links (another issue, a commit, a release) are written as full
   URLs (`https://github.com/neopaf/IntelliJ-EmmyLua/issues/12`); a bare `#99`
   is dead text in Jira and in the docs.

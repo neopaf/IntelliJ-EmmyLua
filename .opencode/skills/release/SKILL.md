@@ -126,7 +126,9 @@ Artifacts (the same source, two platform targets):
 The "Issues in this release" list is the milestone's issues as **full links**
 (`https://github.com/neopaf/IntelliJ-EmmyLua/issues/<n>`, never `#<n>`) — the
 same list the Jira comment of §3.2 carries, so GitHub and Jira say the same
-thing about the version.
+thing about the version. No `beeline.ru` link ever appears in the release notes
+or in any other GitHub text: the Jira subtasks are listed there by their keys,
+as plain text.
 
 Verify: `gh release view v<ver> --repo neopaf/IntelliJ-EmmyLua --json
 tagName,assets` — both zips present, the release is Latest.
