@@ -44,7 +44,8 @@ Everything in this repository is done in **English**:
 - Every GitHub issue of this repository is duplicated as a **subtask of
   [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010)** ("Lua: Тестовая
   инфраструктура"): issue type "Подзадача", parent `HERMES-9010`, the summary
-  is the issue title (no `#N` prefix), the description carries the commits and
+  is the issue title translated into Russian (no `#N` prefix) — everything in
+  Jira is written in Russian — the description carries the commits and
   the version the change ships in. The GitHub issue is linked into the
   subtask's **links** (a web link, `POST /rest/api/2/issue/<KEY>/remotelink`)
   and **never repeated in its text** — neither the URL nor `#N`. The `issues`

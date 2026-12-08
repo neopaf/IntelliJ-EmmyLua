@@ -24,7 +24,8 @@ only); `EmmyLua/Intellij-EmmyLua2` is a different, unrelated project (read only)
 - **Every issue is mirrored as a Jira subtask of
   [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010)** ("Lua: Тестовая
   инфраструктура", project `HERMES`): issue type «Подзадача» (id `5`), parent
-  `HERMES-9010`, the summary is the issue title (no `#N` prefix), the
+  `HERMES-9010`, the summary is the issue title translated into Russian (no
+  `#N` prefix) — everything in Jira is written in Russian — the
   description carries the commits and the version it ships in. The issue is
   also linked into the subtask's **links** — a web link through
   `POST /rest/api/2/issue/<KEY>/remotelink`, never repeated in the text (no URL
@@ -39,8 +40,8 @@ only); `EmmyLua/Intellij-EmmyLua2` is a different, unrelated project (read only)
       "project": {"key": "HERMES"},
       "parent": {"key": "HERMES-9010"},
       "issuetype": {"id": "5"},
-      "summary": "<the issue title>",
-      "description": "<what was done, commits, version>"}}))
+      "summary": "<the issue title, in Russian>",
+      "description": "<what was done, commits, version — in Russian>"}}))
   EOF
   )" | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
 
