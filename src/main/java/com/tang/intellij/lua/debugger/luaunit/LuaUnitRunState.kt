@@ -63,12 +63,12 @@ class LuaUnitRunState(
         prepared.view.attachToProcess(group)
         group.startNotify()
         val toolbar = arrayOf(
-            // The state of the selected case comes first, right after
-            // "Stop": it is the first thing the reader reaches for on a
-            // red line, and a narrow toolbar hides its tail in "more".
-            LuaUnitShowStateAction(prepared.console),
+            // Rerunning and debugging the failed cases come first, right
+            // after "Stop": they are what a user reaches for on a red line.
+            // The state of a case sits last, next to the debugger button.
             prepared.console.rerunFailedAction(),
-            LuaUnitDebugFailedAction(configuration, prepared.console)
+            LuaUnitDebugFailedAction(configuration, prepared.console),
+            LuaUnitShowStateAction(prepared.console)
         )
         return LuaUnitExecutionResult(
             prepared.view, group,
