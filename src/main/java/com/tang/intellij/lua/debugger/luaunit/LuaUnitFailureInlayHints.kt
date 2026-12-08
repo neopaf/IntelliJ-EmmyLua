@@ -264,21 +264,12 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                 val hintWidth = hintWidthOf(editor, site, label, shownValues, shownCount, widthName)
                 val top = site.line != site.failure.declarationLine &&
                     isLongLine(editor, document, site.line, hintWidth)
-                val indentWidth = if (top) {
-                    // The hint above starts in the column its line starts in:
-                    // the same blanks, a tab expanded the way the editor does it
-                    // (the rule of the fixtures block above a declaration).
-                    val indent = lineIndent(editor, site.line)
-                    // The width is the code's, not the hint's: the indent must
-                    // end in the very column the line starts its code in, and a
-                    // tab reaches the next tab stop, as the editor draws it.
-                    val metrics = java.awt.Canvas().getFontMetrics(
-                        editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
-                    )
-                    indentPixelWidth(metrics, indent, editor.settings.getTabSize(project))
-                } else {
-                    0
-                }
+                // The hint above starts in the column its line starts in (the
+                // same blanks, a tab expanded the way the editor does it): the
+                // presentation asks the editor for that room when it draws, on
+                // the thread that can answer — an estimate taken here lands a
+                // couple of pixels to the right of the code.
+                val indentLine = if (top) site.line else 0
                 val presentation = FailurePresentation(
                     iconOf(site.failure),
                     // The hint sits on the editor's own baseline, so it is
@@ -291,7 +282,9 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
                     // must centre itself in it, not in its own smaller box.
                     if (top) 0 else editor.lineHeight,
                     if (top) 0 else LuaUnitInlayText.baseline(editor),
-                    indentWidth,
+                    // The hint above a line starts in the line's own column;
+                    // the presentation measures that column when it draws.
+                    indentLine,
                     // The air between the code and a hint on its right; a
                     // hint above a line starts in the line's own column and
                     // needs none.
@@ -643,7 +636,12 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
          * line keeps a leading the metrics do not know about.
          */
         private val lineBaseline: Int = 0,
-        private val indent: Int = 0,
+        /**
+         * The line (1-based) the hint sits above, so it starts in the column
+         * the line's own code starts in; 0 for a hint drawn on a line, which
+         * needs no room in front.
+         */
+        private val indentLine: Int = 0,
         private val prefix: String = "  ",
         private val label: String,
         private val link: Boolean,
@@ -729,6 +727,16 @@ class LuaUnitFailureInlayHints : InlayHintsProvider<NoSettings> {
             Role.EXPECTED -> textColor
             Role.ACTUAL -> LuaUnitErrorColors.text
         }
+
+        /**
+         * The room the hint leaves in front of itself: the blanks its line
+         * starts with, in the editor's own pixels (see [indentPixelWidth]).
+         * Asked every time the hint is measured or drawn — that is when the
+         * editor can answer, and the answer is the one the code below is drawn
+         * at.
+         */
+        private val indent: Int
+            get() = if (indentLine > 0) indentPixelWidth(editor, indentLine) else 0
 
         private fun fontOf(role: Role): java.awt.Font =
             if (role == Role.ACTUAL) boldFont else font

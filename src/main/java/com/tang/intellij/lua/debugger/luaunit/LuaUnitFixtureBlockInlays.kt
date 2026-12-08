@@ -236,9 +236,9 @@ class LuaUnitFixtureBlockInlays : EditorFactoryListener {
                 val lineStart = editor.document.getLineStartOffset((line - 1).coerceAtLeast(0))
                 val offset = lineStart
                 // The block starts in the column the declaration starts in
-                // (`function`, `id = ...`): its own leading blanks are kept.
-                val indent = lineIndent(editor, line)
-                val renderer = Renderer(editor, parts, first.displayName, indent)
+                // (`function`, `id = ...`): the renderer measures the line's own
+                // blanks itself, in the editor's pixels.
+                val renderer = Renderer(editor, parts, first.displayName, line)
                 val inlay = editor.inlayModel.addBlockElement(offset, true, true, 0, renderer)
                 if (inlay != null) {
                     inlays.add(inlay)
