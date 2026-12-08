@@ -197,9 +197,11 @@ internal class Renderer(
     // The code's own room: the editor's font, not the smaller hint font, or
     // the block would drift off the column its declaration starts in. A tab
     // has no width of its own in FontMetrics: it is expanded the way the
-    // editor expands it.
-    private var indentWidth: Int = editorIndentWidth()
+    // editor expands it. The text is kept before the width that measures it:
+    // a field whose initializer runs first sees the later one as null, and a
+    // block that fails to measure itself is a block that never appears.
     private val indentText: String = indentText
+    private var indentWidth: Int = editorIndentWidth()
 
     /**
      * Takes the fonts of the moment: the same instance while nothing changed,
