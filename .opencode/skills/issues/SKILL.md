@@ -24,23 +24,39 @@ only); `EmmyLua/Intellij-EmmyLua2` is a different, unrelated project (read only)
 - **Every issue is mirrored as a Jira subtask of
   [HERMES-9010](https://btask.beeline.ru/browse/HERMES-9010)** ("Lua: Тестовая
   инфраструктура", project `HERMES`): issue type «Подзадача» (id `5`), parent
-  `HERMES-9010`, summary `[#<n>] <the issue title>`, description with the
-  GitHub link, the commits and the version it ships in. Create it right after
-  the issue, and add the resulting `HERMES-….` key to the issue body or a
-  comment, so the two trackers point at each other:
+  `HERMES-9010`, the summary is the issue title (no `#N` prefix), the
+  description carries the commits and the version it ships in. The issue is
+  also linked into the subtask's **links** — a web link through
+  `POST /rest/api/2/issue/<KEY>/remotelink`, never repeated in the text (no URL
+  and no `#N` in the description). Create it right after the issue, and add the
+  resulting `HERMES-….` key to the issue body or a comment, so the two
+  trackers point at each other:
 
   ```bash
-  ~/bin/jira api POST /rest/api/2/issue "$(python3 - <<'EOF'
+  KEY=$(~/bin/jira api POST /rest/api/2/issue "$(python3 - <<'EOF'
   import json
   print(json.dumps({"fields": {
       "project": {"key": "HERMES"},
       "parent": {"key": "HERMES-9010"},
       "issuetype": {"id": "5"},
-      "summary": "[#<n>] <title>",
-      "description": "GitHub: <url>\n\n<what was done, commits, version>"}}))
+      "summary": "<the issue title>",
+      "description": "<what was done, commits, version>"}}))
+  EOF
+  )" | python3 -c 'import json,sys; print(json.load(sys.stdin)["key"])')
+
+  ~/bin/jira api POST "/rest/api/2/issue/$KEY/remotelink" "$(python3 - <<'EOF'
+  import json
+  print(json.dumps({"globalId": "luaunit:github:neopaf/IntelliJ-EmmyLua#<n>",
+      "relationship": "mentioned in",
+      "object": {"url": "https://github.com/neopaf/IntelliJ-EmmyLua/issues/<n>",
+                 "title": "<the issue title>", "icon": {}}}))
   EOF
   )"
   ```
+
+- **GitHub links are full URLs, never `#<n>` or `owner/repo#<n>`** — in the
+  issue, in the subtask, in the release notes and in the Jira comments: a
+  bare number is dead text outside GitHub.
 
 ## An issue was filed in a foreign repository by mistake
 

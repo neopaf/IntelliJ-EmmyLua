@@ -113,8 +113,8 @@ gh release create v<ver> --repo neopaf/IntelliJ-EmmyLua \
   --notes "<paragraph: what changed>
 
 Issues in this release:
-- #<n> <title>
-- #<n> <title>
+- https://github.com/neopaf/IntelliJ-EmmyLua/issues/<n> — <title>
+- https://github.com/neopaf/IntelliJ-EmmyLua/issues/<n> — <title>
 
 Artifacts (the same source, two platform targets):
 - IntelliJ-EmmyLua-<ver>-IDEA2025.3.zip — IntelliJ IDEA 2025.3 (build 253.*)
@@ -123,7 +123,8 @@ Artifacts (the same source, two platform targets):
   build/distributions/IntelliJ-EmmyLua-<ver>-IDEA2026.2.zip
 ```
 
-The "Issues in this release" list is the milestone's issues as links — the
+The "Issues in this release" list is the milestone's issues as **full links**
+(`https://github.com/neopaf/IntelliJ-EmmyLua/issues/<n>`, never `#<n>`) — the
 same list the Jira comment of §3.2 carries, so GitHub and Jira say the same
 thing about the version.
 
@@ -163,7 +164,7 @@ comment is the same list as the release notes of §3. Write it through
 import json
 body = """Релиз [v<ver>|https://github.com/neopaf/IntelliJ-EmmyLua/releases/tag/v<ver>] (IntelliJ-EmmyLua).
 Что вошло:
-* [#<n> <title>|https://btask.beeline.ru/browse/HERMES-<sub>] — <one line>
+* <what shipped> — подзадача [HERMES-<sub>|https://btask.beeline.ru/browse/HERMES-<sub>]
 GitHub: https://github.com/neopaf/IntelliJ-EmmyLua/milestone/<ms>"""
 print(json.dumps({"body": body}))
 EOF
