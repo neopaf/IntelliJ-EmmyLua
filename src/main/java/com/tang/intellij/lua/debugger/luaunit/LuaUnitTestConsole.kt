@@ -220,10 +220,6 @@ class LuaUnitTestConsole(
     /** The group nodes (sections, suite tables, suite files) with their plain label, for the counters. */
     private val groupLabels = LinkedHashMap<SMTestProxy, String>()
 
-    /** A suite (file) node -> the file's path from the project root, what
-      * Cmd+C on the node puts on the clipboard (no ":1" line suffix). */
-    private val suiteNodePaths = LinkedHashMap<SMTestProxy, String>()
-
     /** The tests trees of the view (a debug tab keeps its own), found once. */
     private val testTrees =
         ArrayList<com.intellij.execution.testframework.sm.runner.ui.SMTRunnerTestTreeView>()
@@ -370,74 +366,19 @@ class LuaUnitTestConsole(
         properties.addListener(
             com.intellij.execution.testframework.TestConsoleProperties.HIDE_IGNORED_TEST
         ) { updateGroupCounts() }
-        // Cmd+C in the tests tree copies the node's shown name — the Java
-        // way. The view may hold MORE THAN ONE tests tree (a debug tab keeps
-        // its own), and the handler must sit on each of them: installed on
-        // the first one only, the click in the other served a drag location
-        // or nothing at all. The proxy of a path comes from the tree's own
-        // API — a tree node is NOT the proxy itself.
+        // Cmd+C in the tests tree stays the platform's own $Copy: the plugin
+        // wraps that action once (see LuaUnitCopyOverride), and for a LuaUnit
+        // tree the wrapper copies the node's text; everywhere else the original
+        // action runs. Nothing is bound to the tree here: the key comes from
+        // the active keymap through $Copy, a user's remapping included.
+        //
+        // The view may hold MORE THAN ONE tests tree (a debug tab keeps its
+        // own).
         findTestTrees(consoleView.component, testTrees)
-        com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-            .info("copy handler installed on ${testTrees.size} test tree(s)")
-        // The "Copy Test Name" action as a component binding. The registered
-        // action must keep its shortcut set for KeymapManager alone — changing
-        // it fires the "ShortcutSet of global AnActions" warning. A separate,
-        // never-registered instance of the same class is not global, so its
-        // shortcut set is the per-component binding this code needs.
-        val copyAction = LuaUnitCopyTestNameAction()
-        // The keys are the active keymap's own for $Copy (Cmd+C on macOS,
-        // Ctrl+C elsewhere): a user's remapping of Copy is honoured, and the
-        // tree stays the one place where the binding wins over the global
-        // action. A keymap with no Copy shortcut at all falls back to the
-        // platform's native key, so the tree keeps its key either way.
-        val copyShortcuts = com.intellij.openapi.keymap.KeymapUtil.getActiveKeymapShortcuts(
-            com.intellij.openapi.actionSystem.IdeActions.ACTION_COPY
-        )
-        val copyKeys = if (copyShortcuts.shortcuts.isNotEmpty()) copyShortcuts else
-            com.intellij.openapi.actionSystem.CustomShortcutSet(
-                com.intellij.openapi.actionSystem.KeyboardShortcut(
-                    javax.swing.KeyStroke.getKeyStroke(
-                        java.awt.event.KeyEvent.VK_C,
-                        java.awt.Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
-                    ),
-                    null
-                )
-            )
-        val showStateAction = LuaUnitShowStateAction()
-        val selectKey = javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_F4, 0)
         for (tree in testTrees) {
             CONSOLES_BY_TREE[tree] = java.lang.ref.WeakReference(this)
             installSnapshotClick(tree)
             installClickNavigation(tree)
-            // The key is bound to the tree as well: the platform's own
-            // "Jump to Source" owns F4 globally, and only a component-level
-            // binding wins over it while the tree has the focus. The action
-            // itself carries the key in plugin.xml, so the menu prints it.
-            showStateAction.registerCustomShortcutSet(
-                com.intellij.openapi.actionSystem.CustomShortcutSet(selectKey),
-                tree
-            )
-            tree.transferHandler = object : javax.swing.TransferHandler() {
-                override fun createTransferable(component: javax.swing.JComponent): java.awt.datatransfer.Transferable? {
-                    val paths = tree.selectionPaths ?: return null
-                    val names = paths.mapNotNull { path -> tree.getSelectedTest(path)?.let(::copyableName) }
-                        .filter { it.isNotEmpty() }
-                    com.intellij.openapi.diagnostic.Logger.getInstance("LuaUnit")
-                        .info("copy: paths=${paths.size} names=${names.size} text='${names.joinToString("\\n").takeLast(120)}'")
-                    if (names.isEmpty()) {
-                        return null
-                    }
-                    return java.awt.datatransfer.StringSelection(names.joinToString("\n"))
-                }
-
-                override fun getSourceActions(component: javax.swing.JComponent): Int = COPY
-            }
-            // The copy action gets the active keymap's Copy shortcut
-            // RIGHT ON THE TREE: a shortcut registered on the component
-            // wins over the global $Copy while the tree has the focus. The
-            // menu item stays the registered action, so it no longer prints
-            // the key next to itself — the binding is local by design.
-            copyAction.registerCustomShortcutSet(copyKeys, tree)
         }
         return consoleView
     }
@@ -494,21 +435,6 @@ class LuaUnitTestConsole(
             }
             consoleView.resultsViewer?.selectAndNotify(node)
         }
-    }
-
-    /**
-     * What a copy of a tree node puts on the clipboard: a case copies its
-     * copyable name (the declared one, or the data row's — never the
-     * description the tree shows in parentheses); a suite (file) node copies
-     * the file's path from the project root, as a failure message names it
-     * and with no line suffix; a group's name carries the live
-     * "(N passed, ...)" counter — it is dropped.
-     */
-    private fun copyableName(proxy: SMTestProxy): String {
-        LuaUnitCopyTestNameAction.savedName(proxy)?.let { return it }
-        suiteNodePaths[proxy]?.let { return it }
-        val shown = proxy.presentableName
-        return if (proxy.isLeaf) shown else shown.replace(Regex("""\s+\([^)]*\)$"""), "")
     }
 
     /**
@@ -777,7 +703,6 @@ class LuaUnitTestConsole(
         var failed = 0
         var ignoredCount = 0
         var running = 0
-        var millis = 0L
         for (proxy in caseProxies.values) {
             when {
                 proxy.isIgnored -> ignoredCount++
@@ -785,13 +710,11 @@ class LuaUnitTestConsole(
                 finishedCases.contains(proxy) -> passed++
                 else -> running++
             }
-            proxy.duration?.let { millis += it }
         }
         val line = consoleView.resultsViewer?.statusLine
         if (line == null) {
             return
         }
-        val summary = summaryLine(passed, failed, ignoredCount, millis)
         if (!final) {
             // While the run goes on there is no verdict yet: no icon, no
             // status — only the live counters, the way a JUnit line ticks.
@@ -821,7 +744,7 @@ class LuaUnitTestConsole(
     ) {
         val state = statusStateOf(line)
         if (state == null) {
-            line.setText(summaryLine(passed, failed, ignored, 0))
+            line.setText(summaryLine(passed, failed, ignored))
             if (status != null) {
                 line.setStatus(status)
                 line.onTestsDone { icon }
@@ -1021,10 +944,6 @@ class LuaUnitTestConsole(
                 // The node shows the file's own name with its counter: the
                 // section already says which directory it lives in.
                 groupLabels[suiteNode] = suite.file.fileName.toString()
-                // Cmd+C on the node copies the file's path from the project
-                // root (the display name already is one), never a drag URL
-                // with a ":1" line suffix.
-                suiteNodePaths[suiteNode] = suite.displayName
                 // A file node WITH cases has no location URL (a double-click
                 // toggles it), so the platform builds no Run entries for it:
                 // these actions run the whole file instead. A file without a
@@ -1221,6 +1140,8 @@ class LuaUnitTestConsole(
         }
         root?.setFinished()
         updateGroupCounts()
+        // The restored run copies the same summary a live one does.
+        updateRootSummary()
         updateStatusLineLive()
     }
 
@@ -2264,25 +2185,11 @@ class LuaUnitTestConsole(
                 group.setFinished()
             }
             // The totals line, the way a JUnit run ends: passed / failed /
-            // ignored, each block only when it is not empty.
-            var passed = 0
-            var failed = 0
-            var ignoredCount = 0
-            var millis = 0L
-            for (proxy in caseProxies.values) {
-                when {
-                    proxy.isIgnored -> ignoredCount++
-                    proxy.isDefect -> failed++
-                    else -> passed++
-                }
-                proxy.duration?.let { millis += it }
-            }
-            // The summary line, in one wording everywhere it is shown: the
-            // status line under the tree and the root's title. "1 test
-            // failed, 520 passed, 5 ignored  521 tests total, 512 ms". The
-            // status line itself is written from onTestingFinished — after
-            // the platform's own final redraw of it.
-            val summary = summaryLine(passed, failed, ignoredCount, millis)
+            // ignored, each block only when it is not empty. The summary line
+            // is the one the status line under the tree uses, and the root
+            // node keeps it: a copy of the root puts the result line on the
+            // clipboard, not the node's "Lua tests" name.
+            val summary = updateRootSummary()
             if (summary.isNotEmpty()) {
                 appendRunLog(summary + "\n")
             }
@@ -2406,11 +2313,12 @@ class LuaUnitTestConsole(
     }
 
     /**
-     * The run's summary in the agreed wording:
-     * `1 test failed, 520 passed, 5 ignored  521 tests total, 512 ms`.
+     * The run's totals in the wording of the status line under the tree:
+     * `1 test failed, 520 passed, 5 ignored  521 tests total`. The duration of
+     * a case is the platform's own column in the tree, not a part of the line.
      * A block that is zero is dropped; a run with nothing to count says so.
      */
-    private fun summaryLine(passed: Int, failed: Int, ignored: Int, millis: Long): String {
+    private fun summaryLine(passed: Int, failed: Int, ignored: Int): String {
         val parts = ArrayList<String>()
         if (failed > 0) parts.add("${plural(failed, "test")} failed")
         if (passed > 0) parts.add("$passed passed")
@@ -2419,7 +2327,27 @@ class LuaUnitTestConsole(
             return "no tests"
         }
         val total = passed + failed + ignored
-        return parts.joinToString(", ") + "  ${plural(total, "test")} total, $millis ms"
+        return parts.joinToString(", ") + "  ${plural(total, "test")} total"
+    }
+
+    /**
+     * The run's totals as the summary line, kept on the root node for a copy:
+     * the same text the status line under the tree uses. Returns the line.
+     */
+    private fun updateRootSummary(): String {
+        var passed = 0
+        var failed = 0
+        var ignoredCount = 0
+        for (proxy in caseProxies.values) {
+            when {
+                proxy.isIgnored -> ignoredCount++
+                proxy.isDefect -> failed++
+                else -> passed++
+            }
+        }
+        val summary = summaryLine(passed, failed, ignoredCount)
+        root?.let { LuaUnitCopyTestNameAction.rememberSummary(it, summary) }
+        return summary
     }
 
     private fun plural(count: Int, word: String): String =

@@ -26,9 +26,9 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
  * caret stands on the line the hint belongs to: the diff of the case and the
  * tests of the line.
  *
- * <p>They are silent everywhere else: the keys (`Command/Ctrl+D` for the diff —
- * the one the platform's Show Diff uses; `Command/Ctrl+B` for the tests, the Go
- * to Declaration key) are then left to the IDE's own actions.
+ * <p>They are silent everywhere else: the keys they borrow (the platform's
+ * Show Diff for the diff, the platform's Go to Declaration for the tests) are
+ * then left to the IDE's own actions, which the plugin never wraps.
  */
 abstract class LuaUnitFailureAction(
     text: String,

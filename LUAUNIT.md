@@ -220,7 +220,7 @@ still describes the case below it.
   evaluated, and the same window is reused for the next failed case. A value
   that names a place in the sources — a function's `file.lua:line` — is a
   link in its own row: a plain click on it opens the place, so the context
-  menu's *Jump to Source* and `F4` are not needed (both keep working). The
+  menu's *Jump to Source* and its `F4` are not needed (both keep working). The
   place gets no "values inline" hint in the editor: the platform's hint only
   repeats the type of such a value. A case whose failure was not caught by
   the runner's own body handler (a
@@ -235,10 +235,14 @@ still describes the case below it.
   platform's, and opens the diff with the fixture's file as the Expected side.
   The output and the failure are stored with the case's snapshot, so the
   restored tab of a reopened project replays both into its own tree as well.
-- **Copy Test Name** in the tree's context menu copies the name LuaUnit itself
-  accepts: `test_ccri_cps_fail` for a declared function, the row's own
-  `ccri_int` for a generated case. The description the tree shows in
-  parentheses is never copied.
+- **Copy Test Name** in the tree's context menu (`Command/Ctrl+C` while the
+  tree has the focus) copies the name LuaUnit itself accepts: `test_ccri_cps_fail`
+  for a declared function, the row's own `ccri_int` for a generated case. A
+  group copies its shown name without the live `(N passed, ...)` counter, the
+  root its short result line. The description the tree shows in parentheses is
+  never copied. The key is the active keymap's `$Copy`: the console binds it
+  to the tree, so `Command/Ctrl+C` copies this text rather than the platform's
+  location URL, and a remapping of Copy in *Settings | Keymap* is honoured.
 - The last run's tab is rebuilt after an IDE restart, once the Run (or Debug)
   tool window is opened: the tree, the totals, the per-case output and the
   comparison panel come back the way the workspace file kept them — and the
@@ -309,8 +313,9 @@ still describes the case below it.
   with its short name in the suffix (`(test_x)` instead of `(N tests)`),
   however many other failures the line carries.
 - The tests and the fixtures are the platform's **Related Symbol** — the
-  editor's *Go To | Related Symbol...* and `Alt+Enter`, with the platform's own
-  key (the plugin registers no shortcut of its own). A failure line lists the
+  editor's *Go To | Related Symbol...*, with the platform's own key and no
+  intention of the plugin in `Alt+Enter` (the plugin registers no shortcut of
+  its own). A failure line lists the
   tests behind the hint, a declaration line the fixtures of the case (in
   alphabetical order), a fixture or a foreign test file the cases that used it.
   When a case was opened from the run/debug tree, its entry is the only one and
@@ -324,12 +329,13 @@ still describes the case below it.
 - **Show Diff** stands in the root of the editor context menu, before the
   platform's *Compare with Clipboard*: it opens the failure's diff, or — with
   several different comparisons on the line and no case chosen in the tree —
-  the list of them (`Select test to show diff (N)`). The platform's own
-  `Command/Ctrl+D` is wrapped on a marked line and does the same; away from
-  such a line it keeps its usual meaning (compare with the clipboard). The same
-  holds when the key is remapped in *Settings | Keymap* to *Duplicate Line* or
-  *Go to Declaration*: on a marked line it still opens the diff, everywhere
-  else those actions keep their own job.
+  the list of them (`Select test to show diff (N)`). Its key is inherited from
+  the IDE's own *Show Diff* (`use-shortcut-of`, the way the platform's own
+  *View assertEquals Difference* borrows that key): *Settings | Keymap* says
+  "inherited from Show Diff", and remapping *Show Diff* moves this item with
+  it. The plugin wraps no platform action: away from a marked line
+  *Go to Declaration*, *Duplicate Line* and *Show Diff* keep their own job
+  untouched.
 - A click on the hint opens its list at the mouse pointer: the suffix is the
   list of tests, the text of a comparison its diff. On an `error()` the text is
   red and underlined and leads to the test; a case known from the tree is never

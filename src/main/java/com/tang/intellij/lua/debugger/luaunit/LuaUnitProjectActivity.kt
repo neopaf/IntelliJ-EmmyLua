@@ -18,10 +18,13 @@ import java.nio.file.Path
 class LuaUnitProjectActivity : ProjectActivity {
 
     override suspend fun execute(project: Project) {
-        // The failure hint's keys (Command/Ctrl+D for the diff, Command/Ctrl+B
-        // for the tests) are taken over at the actions' level, once, whether
-        // the project has a manifest or not.
-        LuaUnitFailureShortcuts.install()
+        // The platform's Copy takes the text of a LuaUnit tree node for that
+        // tree and stays untouched everywhere else (see LuaUnitCopyOverride).
+        LuaUnitCopyOverride.install()
+        // An earlier build wrote intention shortcuts into the keymap itself;
+        // the records are dropped once here, so the settings show no key for
+        // the intentions and no conflict with the platform actions.
+        LuaUnitKeymapCleanup.run()
         // The caret on a line of one failure selects that test: the hint and
         // the Related Symbol list then speak about it, and the tests tree
         // shows its node selected.

@@ -41,16 +41,19 @@ class LuaUnitShowStateAction @JvmOverloads constructor(
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT
 
     override fun update(event: AnActionEvent) {
-        // The toolbar of the run's tab has no tree in its context: the case is
-        // the one the console's tree has selected. The button is shown on the
-        // tab of a LuaUnit run and nowhere else; without a selection it stays
-        // visible and disabled, so it can be found without a context menu.
         val console = consoleFor(event)
-        // The visibility is not touched: an action of the run's own toolbar
-        // must stay on it even while no case is selected (a hidden button is
-        // gone until the next run). Only the enabled state follows the tree.
-        event.presentation.isEnabled =
-            console != null && proxy(event)?.let { console.keyOfProxy(it) } != null
+        val hasState = console != null && proxy(event)?.let { console.keyOfProxy(it) } != null
+        // The tree's menu knows which node is selected: the root and the
+        // groups have no state, so the item is absent there rather than
+        // disabled.
+        if (event.place == com.intellij.openapi.actionSystem.ActionPlaces.TESTTREE_VIEW_POPUP) {
+            event.presentation.setEnabledAndVisible(hasState)
+            return
+        }
+        // The action of the run's own toolbar must stay on it even while no
+        // case is selected (a hidden button is gone until the next run): only
+        // the enabled state follows the tree.
+        event.presentation.isEnabled = hasState
     }
 
     override fun actionPerformed(event: AnActionEvent) {
