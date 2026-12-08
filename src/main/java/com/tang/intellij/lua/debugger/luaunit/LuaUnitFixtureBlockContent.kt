@@ -21,6 +21,7 @@ import com.intellij.openapi.editor.EditorCustomElementRenderer
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.colors.CodeInsightColors
 import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.ui.JBColor
 import java.awt.Color
@@ -151,8 +152,13 @@ internal fun lineIndent(editor: Editor, line: Int): String {
  * The width of [indent] in pixels, a tab reaching the next tab stop the way the
  * editor draws it (a tab is not a fixed number of blanks: after three blanks it
  * is one blank wide, not four).
+ *
+ * <p>This is an estimate: `FontMetrics` answers in whole pixels, and a blank's
+ * own room is fractional, so every blank of the estimate carries up to half a
+ * pixel of error. For anything drawn next to the code use [indentPixelWidth],
+ * which lets the editor measure the blanks itself.
  */
-internal fun indentPixelWidth(
+internal fun estimatedIndentWidth(
     metrics: java.awt.FontMetrics,
     indent: String,
     tabSize: Int
@@ -174,6 +180,40 @@ internal fun indentPixelWidth(
 }
 
 /**
+ * The width of the leading blanks of [line] (1-based) in pixels, as the editor
+ * lays them out: the distance between the line's start and its first character
+ * that is not a blank, tab stops and all. A blank takes a fractional number of
+ * pixels, and an estimate that rounds every blank on its own ends a couple of
+ * pixels to the right of the code once the blanks are counted up — which is
+ * exactly where the eye looks twice.
+ *
+ * <p>The editor answers that question only on the dispatch thread, and only for
+ * a line it has laid out as one: a line folded away or wrapped before its first
+ * character has no distance to give. Off the dispatch thread (the hints are
+ * collected in the background) and in those cases the estimate is all there is.
+ */
+internal fun indentPixelWidth(editor: Editor, line: Int): Int {
+    val indent = lineIndent(editor, line)
+    if (indent.isEmpty()) {
+        return 0
+    }
+    if (javax.swing.SwingUtilities.isEventDispatchThread()) {
+        val document = editor.document
+        val start = document.getLineStartOffset(line - 1)
+        val from = editor.offsetToXY(start)
+        val to = editor.offsetToXY(start + indent.length)
+        if (from != null && to != null && to.y == from.y && to.x > from.x) {
+            return to.x - from.x
+        }
+    }
+    return estimatedIndentWidth(
+        editor.contentComponent.getFontMetrics(editor.colorsScheme.getFont(EditorFontType.PLAIN)),
+        indent,
+        editor.settings.getTabSize(editor.project)
+    )
+}
+
+/**
  * Paints the block: `file1.json, file2.json, cca/... (12)`, wrapped over as
  * many lines as the editor is wide.
  *
@@ -185,7 +225,8 @@ internal class Renderer(
     private val editor: Editor,
     private val parts: List<Part>,
     private val tooltip: String,
-    indentText: String
+    /** The line (1-based) whose blanks the block starts behind. */
+    private val indentLine: Int = 0
 ) : EditorCustomElementRenderer {
 
     // The hint's own font follows the settings: the renderer compares the
@@ -194,14 +235,14 @@ internal class Renderer(
     private var font: Font = LuaUnitInlayText.font(editor)
     private var metrics = editor.contentComponent.getFontMetrics(font)
     private var lineHeight: Int = metrics.height + 1
-    // The code's own room: the editor's font, not the smaller hint font, or
-    // the block would drift off the column its declaration starts in. A tab
-    // has no width of its own in FontMetrics: it is expanded the way the
-    // editor expands it. The text is kept before the width that measures it:
-    // a field whose initializer runs first sees the later one as null, and a
-    // block that fails to measure itself is a block that never appears.
-    private val indentText: String = indentText
-    private var indentWidth: Int = editorIndentWidth()
+    // The code's own room, asked of the editor every time (see
+    // [indentPixelWidth]): a stored estimate drifts off the column the
+    // declaration starts in as soon as the blanks are counted, and the editor
+    // answers with its own pixels once the line is laid out.
+    private val indentWidth: Int
+        get() = indentPixelWidth(editor, indentLine)
+    /** The width the block was laid out with the last time. */
+    private var laidOutIndent: Int = -1
 
     /**
      * Takes the fonts of the moment: the same instance while nothing changed,
@@ -210,27 +251,20 @@ internal class Renderer(
      */
     private fun sync(inlay: Inlay<*>? = null): Boolean {
         val current = LuaUnitInlayText.font(editor)
-        if (current === font && indentWidth == editorIndentWidth()) {
+        val indent = indentWidth
+        if (current === font && indent == laidOutIndent) {
             return false
         }
         font = current
         metrics = editor.contentComponent.getFontMetrics(font)
         lineHeight = metrics.height + 1
-        indentWidth = editorIndentWidth()
+        laidOutIndent = indent
         // The width of every part and the height of every row changed with
         // the font: the sizes the layout kept are stale.
         laidOutWidth = -1
         inlay?.update()
         return true
     }
-
-    private fun editorIndentWidth(): Int = indentPixelWidth(
-        editor.contentComponent.getFontMetrics(
-            editor.colorsScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
-        ),
-        indentText,
-        editor.settings.getTabSize(editor.project)
-    )
 
     /** One painted piece: a link (a name) or a note. */
     private class Cell(val text: String, val part: Part?, val bounds: Rectangle)
