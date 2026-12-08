@@ -59,6 +59,13 @@ Everything in this repository is done in **English**:
 - The release ends with a push to the corporate mirror:
   `git push vimpelcom master` and `git push vimpelcom v<ver>`
   (`https://git.vimpelcom.ru/products/hermes/tools/intellij-emmylua.git`).
+- **Every GitHub push is mirrored to `vimpelcom`**: after `git push origin
+  <ref>` push the same ref — `git push vimpelcom <ref>` — so the corporate
+  mirror never falls behind.
+- «Хорошо» (the approval of finished work) is the whole cycle at once: the
+  GitHub issue **and its subtask of `HERMES-9010`**, a branch named after the
+  issue, commit, push (to both remotes), merge into `master`, then the issue is
+  written off and closed — without asking "commit or push?".
 - After building the plugin for a piece of work, **launch the sandbox** so the
   change can be tried by hand: `./gradlew runIde -DIDEA_VER=2025.3 --offline`
   (a long-running GUI, start it in the background and leave it running).

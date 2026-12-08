@@ -104,10 +104,11 @@ works only inside one owner/organisation), so "move" means copy + close:
    задачи (создать от актуального `master`, если её ещё нет), перенести туда
    правки этой задачи. Правки другой задачи с собой не тащить — спросить, что
    с ними (commit / stash / оставить).
-3. **Закрыть задачу**: закоммитить, запушить, смержить ветку в `master`
-   (рабочее пространство остаётся на `master`), отписать в задаче и закрыть
-   её. Вопросов вида «коммитить ли / пушить ли» не задавать: одобрение уже
-   дано словом «хорошо».
+3. **Закрыть задачу**: закоммитить, запушить (ветку — в `origin` **и** в
+   `vimpelcom`), смержить ветку в `master` (рабочее пространство остаётся на
+   `master`), запушить `master` в оба remote, отписать в задаче и закрыть её.
+   Вопросов вида «коммитить ли / пушить ли» не задавать: одобрение уже дано
+   словом «хорошо».
 
 Версию при этом не поднимаем — это делает релиз.
 
@@ -116,7 +117,9 @@ works only inside one owner/organisation), so "move" means copy + close:
 - «Открой задачу N» → switch the workspace to branch `N`; «Закрой задачу» →
   ask about commit and push, write the issue off, merge the branch into
   `master`. Those are in `AGENTS.md`; this skill only covers the issue tracker.
-- «Хорошо» on a finished-work report is not that case: the whole cycle runs
-  without any commit/push question — see the section above.
+- Local rules that stay in force (see `AGENTS.md`): every push to `origin` is
+  mirrored to the `vimpelcom` remote (`git push vimpelcom <ref>`), and
+  «хорошо» means the whole cycle runs without any commit/push question — see
+  the section above.
 - Commit messages, issue comments in foreign repositories and any text sent
   outside the fork are in English.
