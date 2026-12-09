@@ -70,7 +70,7 @@
         <!--navigate-->
         <gotoClassContributor implementation="com.tang.intellij.lua.editor.LuaClassNavigationContributor"/>
         <gotoSymbolContributor implementation="com.tang.intellij.lua.editor.LuaSymbolNavigationContributor"/>
-        <gotoSymbolContributor implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitSymbolContributor"/>
+        <gotoSymbolContributor implementation="com.tang.intellij.lua.debugger.luaunit.nav.LuaUnitSymbolContributor"/>
         <breadcrumbsInfoProvider implementation="com.tang.intellij.lua.editor.LuaBreadcrumbsProvider"/>
 
         <!--completion-->
@@ -80,7 +80,7 @@
 
         <!--codeInsight-->
         <codeInsight.lineMarkerProvider language="Lua" implementationClass="com.tang.intellij.lua.codeInsight.LuaLineMarkerProvider"/>
-        <codeInsight.lineMarkerProvider language="Lua" implementationClass="com.tang.intellij.lua.debugger.luaunit.LuaUnitStatusLineMarkerProvider"/>
+        <codeInsight.lineMarkerProvider language="Lua" implementationClass="com.tang.intellij.lua.debugger.luaunit.editor.marker.LuaUnitStatusLineMarkerProvider"/>
         <codeInsight.parameterNameHints language="Lua" implementationClass="com.tang.intellij.lua.codeInsight.LuaParameterHintsProvider"/>
         <codeInsight.parameterInfo language="Lua" implementationClass="com.tang.intellij.lua.codeInsight.LuaParameterInfoHandler"/>
         <codeInsight.template.postfixTemplateProvider language="Lua" implementationClass="com.tang.intellij.lua.codeInsight.postfix.LuaPostfixTemplateProvider"/>
@@ -130,18 +130,16 @@
 
         <!-- runner & debugger -->
         <runConfigurationProducer implementation="com.tang.intellij.lua.debugger.LuaRunConfigurationProducer"/>
-        <runConfigurationProducer implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfigurationProducer"/>
-        <codeInsight.lineMarkerProvider language="Lua" implementationClass="com.tang.intellij.lua.debugger.luaunit.LuaUnitRunLineMarkerContributor"/>
-        <programRunner implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitProgramRunner"/>
-        <configurationType implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitConfigurationType"/>
-        <postStartupActivity implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitProjectActivity"/>
+        <runConfigurationProducer implementation="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunConfigurationProducer"/>
+        <codeInsight.lineMarkerProvider language="Lua" implementationClass="com.tang.intellij.lua.debugger.luaunit.editor.marker.LuaUnitRunLineMarkerContributor"/>
+        <programRunner implementation="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitProgramRunner"/>
+        <configurationType implementation="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitConfigurationType"/>
+        <postStartupActivity implementation="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitProjectActivity"/>
         <!-- what the last run says about tests and their fixtures -->
-        <!-- Code vision keeps one entry per line and provider: the fixture links are block inlays -->
-        <!-- <codeInsight.codeVisionProvider implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitFixtureCodeVision"/> -->
-        <editorNotificationProvider implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitFixtureNotificationProvider"/>
-        <projectViewNodeDecorator implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitProjectViewDecorator"/>
+        <editorNotificationProvider implementation="com.tang.intellij.lua.debugger.luaunit.editor.fixture.LuaUnitFixtureNotificationProvider"/>
+        <projectViewNodeDecorator implementation="com.tang.intellij.lua.debugger.luaunit.nav.LuaUnitProjectViewDecorator"/>
         <codeInsight.inlayProvider language="Lua" id="luaunit.failures" isEnabledByDefault="true"
-            implementationClass="com.tang.intellij.lua.debugger.luaunit.LuaUnitFailureInlayHints"/>
+            implementationClass="com.tang.intellij.lua.debugger.luaunit.editor.inlay.LuaUnitFailureInlayHints"/>
         <programRunner implementation="com.tang.intellij.lua.debugger.remote.LuaMobDebuggerRunner"/>
         <configurationType implementation="com.tang.intellij.lua.debugger.remote.LuaMobConfigurationType"/>
         <programRunner implementation="com.tang.intellij.lua.debugger.app.LuaAppRunner"/>
@@ -176,7 +174,7 @@
         <intentionAction>
             <language>Lua</language>
             <category>Lua</category>
-            <className>com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffIntention</className>
+            <className>com.tang.intellij.lua.debugger.luaunit.editor.intent.LuaUnitShowDiffIntention</className>
         </intentionAction>
         <!-- The line's tests and fixtures through the platform's own list: the
              plugin's "Show Test(s)" and "Show Fixture(s)" entries are gone, and
@@ -350,13 +348,13 @@
         <!-- The tests and fixtures of a line in the platform's "Related
              Symbol" list: the plugin's own "Show Test(s)" and "Show Fixture(s)"
              entries are gone, the platform's list says the same. -->
-        <gotoRelatedProvider implementation="com.tang.intellij.lua.debugger.luaunit.LuaUnitGotoRelatedProvider"/>
+        <gotoRelatedProvider implementation="com.tang.intellij.lua.debugger.luaunit.nav.LuaUnitGotoRelatedProvider"/>
     </extensions>
 
     <applicationListeners>
         <listener class="com.tang.intellij.lua.psi.LuaFileManager"
                   topic="com.intellij.openapi.fileTypes.FileTypeListener"/>
-        <listener class="com.tang.intellij.lua.debugger.luaunit.LuaUnitFixtureBlockInlays"
+        <listener class="com.tang.intellij.lua.debugger.luaunit.editor.fixture.LuaUnitFixtureBlockInlays"
                   topic="com.intellij.openapi.editor.event.EditorFactoryListener"/>
     </applicationListeners>
 
@@ -381,7 +379,7 @@
              plugin shortcut sits on the key. Away from such a line the item
              is hidden, so the menu stays what it was. -->
         <action id="LuaUnit.ShowDiff"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowDiffAction"
+                class="com.tang.intellij.lua.debugger.luaunit.editor.intent.LuaUnitShowDiffAction"
                 text="Show Diff"
                 description="Show the diff of the failure marked on this line"
                 use-shortcut-of="Diff.ShowDiff">
@@ -396,14 +394,14 @@
              Settings | Keymap. The item is enabled only while the tree shows a
              case with a captured state. -->
         <action id="LuaUnit.ShowState"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitShowStateAction"
+                class="com.tang.intellij.lua.debugger.luaunit.snapshot.LuaUnitShowStateAction"
                 text="Show State at Failure"
                 description="Open the Lua state the selected test had at the moment of the failure"
                 use-shortcut-of="ShowIntentionActions">
             <add-to-group group-id="TestTreePopupMenu" anchor="first"/>
         </action>
         <action id="LuaUnit.CopyTestName"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitCopyTestNameAction"
+                class="com.tang.intellij.lua.debugger.luaunit.console.LuaUnitCopyTestNameAction"
                 text="Copy Test Name"
                 use-shortcut-of="$Copy">
             <add-to-group group-id="TestTreePopupMenu" anchor="first"/>
@@ -415,17 +413,17 @@
              cases (a plain script the runner executes on load) has no other
              entry point at all. -->
         <action id="LuaUnit.RunSuite"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitRunSuiteAction"
+                class="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunSuiteAction"
                 text="Run">
             <add-to-group group-id="TestTreePopupMenu" anchor="before" relative-to-action="openAssertEqualsDiff"/>
         </action>
         <action id="LuaUnit.DebugSuite"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitDebugSuiteAction"
+                class="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitDebugSuiteAction"
                 text="Debug">
             <add-to-group group-id="TestTreePopupMenu" anchor="after" relative-to-action="LuaUnit.RunSuite"/>
         </action>
         <action id="LuaUnit.ModifySuiteRun"
-                class="com.tang.intellij.lua.debugger.luaunit.LuaUnitModifySuiteRunAction"
+                class="com.tang.intellij.lua.debugger.luaunit.run.LuaUnitModifySuiteRunAction"
                 text="Modify Run Configuration...">
             <add-to-group group-id="TestTreePopupMenu" anchor="after" relative-to-action="LuaUnit.DebugSuite"/>
         </action>

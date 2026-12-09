@@ -18,10 +18,10 @@ package com.tang.intellij.lua.editor.structure
 
 import com.intellij.execution.testframework.PoolOfTestIcons
 import com.intellij.icons.AllIcons
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitHighlights
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitRunIndex
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitStatusIcons
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitTestCaseLookup
+import com.tang.intellij.lua.debugger.luaunit.editor.inlay.LuaUnitHighlights
+import com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunIndex
+import com.tang.intellij.lua.debugger.luaunit.editor.marker.LuaUnitStatusIcons
+import com.tang.intellij.lua.debugger.luaunit.nav.LuaUnitTestCaseLookup
 import com.tang.intellij.lua.psi.LuaPsiFile
 import javax.swing.Icon
 

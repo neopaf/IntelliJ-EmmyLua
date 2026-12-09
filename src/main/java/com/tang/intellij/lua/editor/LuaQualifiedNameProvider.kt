@@ -21,7 +21,7 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
 import com.intellij.psi.util.PsiTreeUtil
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitCaseAtCaret
+import com.tang.intellij.lua.debugger.luaunit.discovery.LuaUnitCaseAtCaret
 import com.tang.intellij.lua.psi.LuaClassMethodDef
 import com.tang.intellij.lua.psi.LuaFileUtil
 import com.tang.intellij.lua.psi.LuaFuncDef
