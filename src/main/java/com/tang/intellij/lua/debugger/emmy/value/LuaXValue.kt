@@ -103,7 +103,7 @@ abstract class LuaXValue(val value: VariableValue, internal val frame: EmmyDebug
      *  a live frame keep the platform's own behaviour.
      *
      *  <p>The platform draws a hint only in the file of the current frame, so a
-     *  global of the "Test Globals" frame gets one only when the file the
+     *  global of the "test globals" frame gets one only when the file the
      *  test runs in declares it; a global of another file is found by the jump
      *  alone ([computeSourcePosition]) and answers `NO` here — the index of
      *  the whole project is not read while the tree of values is built. */
