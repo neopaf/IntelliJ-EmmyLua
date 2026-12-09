@@ -226,10 +226,54 @@ object LuaUnitRunnerScript {
                 "if ok then mob.start('127.0.0.1', $port) else io.stderr:write('[LuaUnit] mobdebug: ' .. tostring(mob) .. '\\n') end"
     }
 
+    /** LuaUnit's own suite call in a test file (`luaunit.LuaUnit.run(...)`). */
+    private val RUN_CALL = Regex("""LuaUnit\s*\.\s*run\s*\(""")
+
     /**
-     * The command line of one suite: the interpreter, the runner and the
-     * options of the suite (all prefixed `--`, which LuaUnit itself parses from
-     * the same command line — the runner strips them in its own layer).
+     * True when [file] starts the suite itself: its tail calls `LuaUnit.run`.
+     * Such a file is run as the chunk of the interpreter, so its main chunk —
+     * and every top-level local of the file — stays on the stack while the
+     * cases run. A file without that call is loaded by the runner instead.
+     */
+    private fun runsItself(file: String, workingDir: String?): Boolean {
+        val path = java.io.File(file).let {
+            if (it.isAbsolute) it else java.io.File(workingDir ?: ".", file)
+        }
+        val text = try {
+            path.readText()
+        } catch (e: Exception) {
+            return false
+        }
+        // A commented-out `-- os.exit(LuaUnit.run())` is not a call: only the
+        // code part of a line is searched.
+        return text.lineSequence().any { line ->
+            RUN_CALL.containsMatchIn(line.substringBefore("--"))
+        }
+    }
+
+    /**
+     * The `-e` prelude that starts the runner before the test file.
+     *
+     * <p>The runner is executed only to install itself: it hooks `LuaUnit.run`
+     * and the file readers, then returns. The test file itself is then the
+     * chunk the interpreter runs as the main one, and its own trailing
+     * `os.exit(LuaUnit.run(...))` calls the suite back. That is what keeps the
+     * file's main chunk — and its top-level locals — alive while the cases run.
+     */
+    fun selfRunPrelude(): String {
+        val runner = path()
+        val dir = java.io.File(runner).parentFile.absolutePath
+        return "package.path = '" + LuaPathLiterals.packagePath(listOf(dir)) + "' .. package.path " +
+                "dofile('" + LuaPathLiterals.of(runner) + "')"
+    }
+
+    /**
+     * The command line of one suite.
+     *
+     * <p>A file that starts the suite itself runs as the interpreter's main
+     * chunk, with the runner loaded by a prelude and the case filter passed
+     * through the environment. A file that does not is started as before:
+     * `lua emmylua_luaunit.lua --file=... [--pattern=...]`.
      */
     fun commandLine(
         configuration: LuaUnitRunConfiguration,
@@ -253,23 +297,24 @@ object LuaUnitRunnerScript {
         val runner = path()
         if (debugPort != null) {
             commandLine.addParameters("-e", debugPrelude(debugPort, workingDir))
-            // The file keeps its relative name: the chunk is then "@tests/
-            // x.lua", which is what the runner prints in a traceback. The
-            // debugger sends the breakpoints in both forms (absolute and
-            // relative to the working dir), so they still fire.
-            commandLine.addParameters(runner)
-            commandLine.addParameter("--file=$file")
-            // A case run keeps its pattern under Debug as well: without it
-            // the process would run every case of the file and stop in
-            // whichever one hits a breakpoint first.
+        }
+
+        // A file that starts the suite itself runs as the interpreter's main
+        // chunk: its top-level locals stay alive while its cases run, so a
+        // failure snapshot can read them. A file that does not (a plain
+        // script) is loaded by the runner, as it always was.
+        if (runsItself(file, workingDir)) {
+            commandLine.addParameters("-e", selfRunPrelude())
+            commandLine.addParameter(file)
             if (!pattern.isNullOrBlank()) {
-                commandLine.addParameter("--pattern=$pattern")
+                commandLine.withEnvironment("EMLUA_PATTERN", pattern)
             }
             if (caseNames.isNotEmpty()) {
-                commandLine.addParameter("--cases=" + caseNames.joinToString(CASE_SEPARATOR))
+                commandLine.withEnvironment("EMLUA_CASES", caseNames.joinToString(CASE_SEPARATOR))
             }
             return commandLine
         }
+
         commandLine.addParameters(runner)
         commandLine.addParameter("--file=$file")
         if (!pattern.isNullOrBlank()) {

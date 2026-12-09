@@ -170,7 +170,7 @@ internal object LuaUnitSnapshotFrames {
                     Stack(
                         file = file,
                         line = line,
-                        functionName = "Test Globals",
+                        functionName = "test globals",
                         level = 0,
                         localVariables = snapshot.globals.map { variable(it.name, it.value, tables) },
                         upvalueVariables = emptyList()

@@ -290,6 +290,31 @@ project(":") {
             }
         }
 
+        // The sandbox enables dynamic plugin reload by default, and on startup
+        // the platform's DynamicPluginVfsListener then refreshes the VFS before
+        // COMPONENTS_LOADED — a SEVERE LoadingState error in every sandbox log.
+        // The reload is of no use for a development run that restarts the IDE
+        // anyway, so it is off.
+        runIde {
+            jvmArguments.add("-Didea.auto.reload.plugins=false")
+            // The bundled Kubernetes plugin resolves a remote API that the
+            // sandbox does not provide and logs an unhandled exception on every
+            // project open; it is of no use for Lua development.
+            doFirst {
+                val config = layout.buildDirectory
+                    .dir("${buildVersionData.ideaSDKShortVersion}/idea-sandbox/IU-${buildVersionData.ideaSDKShortVersion}/config")
+                    .get().asFile
+                config.mkdirs()
+                val disabled = config.resolve("disabled_plugins.txt")
+                val id = "com.intellij.kubernetes"
+                val existing = if (disabled.isFile) disabled.readText() else ""
+                if (!existing.lineSequence().any { it.trim() == id }) {
+                    val separator = if (existing.isEmpty() || existing.endsWith("\n")) "" else "\n"
+                    disabled.writeText(existing + separator + id + "\n")
+                }
+            }
+        }
+
         withType<JavaCompile> {
             javaCompiler.set(project.javaToolchains.compilerFor {
                 languageVersion.set(JavaLanguageVersion.of(buildVersionData.buildJdkVersion.majorVersion.toInt()))
