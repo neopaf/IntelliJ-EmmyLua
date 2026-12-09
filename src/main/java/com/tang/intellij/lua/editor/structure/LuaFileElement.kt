@@ -17,7 +17,7 @@
 package com.tang.intellij.lua.editor.structure
 
 import com.intellij.ide.util.treeView.smartTree.TreeElement
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitTestCaseLookup
+import com.tang.intellij.lua.debugger.luaunit.nav.LuaUnitTestCaseLookup
 import com.tang.intellij.lua.lang.LuaIcons
 import com.tang.intellij.lua.psi.*
 

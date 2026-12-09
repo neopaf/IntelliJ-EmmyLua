@@ -20,7 +20,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.navigation.ItemPresentation
 import com.intellij.navigation.NavigationItem
 import com.intellij.openapi.project.Project
-import com.tang.intellij.lua.debugger.luaunit.LuaUnitNavigation
+import com.tang.intellij.lua.debugger.luaunit.nav.LuaUnitNavigation
 import java.nio.file.Path
 import javax.swing.Icon
 

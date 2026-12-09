@@ -54,7 +54,7 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
     }
 
     override fun sessionInitialized() {
-        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfiguration) {
+        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunConfiguration) {
             // The console of the session is the tests tree: its own filter is
             // already installed there, and the generic traceback filter would
             // highlight every "word:number" in the test data.
@@ -82,7 +82,7 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
      * shows its test results — not a bare log console.
      */
     override fun createConsole(): com.intellij.execution.ui.ExecutionConsole =
-        listenPort?.let { com.tang.intellij.lua.debugger.luaunit.LuaUnitDebugger.takeConsole(it) }
+        listenPort?.let { com.tang.intellij.lua.debugger.luaunit.run.LuaUnitDebugger.takeConsole(it) }
             ?: super.createConsole()
 
     override fun stop() {
@@ -91,7 +91,7 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
         // own process: stopping the session has to destroy them through their
         // group, or they keep running (the tab stays "running" forever).
         listenPort?.let {
-            com.tang.intellij.lua.debugger.luaunit.LuaUnitDebugger.stopProcesses(it)
+            com.tang.intellij.lua.debugger.luaunit.run.LuaUnitDebugger.stopProcesses(it)
         }
     }
 
@@ -124,7 +124,7 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
         // variants would also match identically named files of other suites,
         // so a breakpoint would fire in the wrong file.
         val profile = session.runProfile
-        if (profile is com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfiguration) {
+        if (profile is com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunConfiguration) {
             file.canonicalPath?.let { path ->
                 warnIfNeverFires(file, sourcePosition.line + 1)
                 sentBreakpoints.incrementAndGet()
@@ -206,7 +206,7 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
         // A LuaUnit run sets its breakpoints by the absolute path: the short
         // variants would not cancel them (the keys would not match), and a
         // removed breakpoint would keep firing.
-        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfiguration) {
+        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunConfiguration) {
             file.canonicalPath?.let { path ->
                 mobClient?.sendRemoveBreakpoint(path, sourcePosition.line + 1)
             }
@@ -260,7 +260,7 @@ open class LuaMobDebugProcess @JvmOverloads constructor(
         pendingWarnings.clear()
         client.addCommand("DELB * 0")
         sendAllBreakpoints()
-        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.LuaUnitRunConfiguration) {
+        if (session.runProfile is com.tang.intellij.lua.debugger.luaunit.run.LuaUnitRunConfiguration) {
             // mobdebug.start() suspends right after connecting ("start with
             // step command"): for a test run that stop sits in the runner
             // script and only wastes time — run on to the first breakpoint.

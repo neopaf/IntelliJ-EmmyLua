@@ -13,10 +13,26 @@ Everything in this repository is done in **English**:
 
 - This is a fork of [EmmyLua/IntelliJ-EmmyLua](https://github.com/EmmyLua/IntelliJ-EmmyLua);
   upstream is merged in periodically, local commits sit on top.
+- **A file that came from upstream keeps its path and its name.** This fork
+  never renames or moves such a file, so its history stays comparable with
+  upstream. Its *contents* may be edited (imports, hook points): the LuaUnit
+  code is referenced from `LuaRunConfigurationProducer`, `LuaMobDebugProcess`,
+  `LuaQualifiedNameProvider` and `editor/structure/*`, so moving a LuaUnit
+  class means updating those references and `META-INF/emmylua-core.xml`.
+  Files this fork added itself are free to move.
 - The LuaUnit integration (JUnit-style test runner) is documented in
   [LUAUNIT.md](LUAUNIT.md); its sources live under
   `src/main/java/com/tang/intellij/lua/debugger/luaunit/` and
-  `src/main/resources/luaunit/`.
+  `src/main/resources/luaunit/`. The Kotlin sources are split by feature:
+  `discovery/` (the Lua text and the manifest, no IDE UI), `protocol/` (the
+  runner wire: events, JSON, traces, the bundled Lua script), `run/` (the
+  configuration and the processes), `console/` (the test tree and the console),
+  `snapshot/` (the state at a failure and the restored tab),
+  `editor/{inlay,marker,fixture,intent}`, `nav/` (symbols and the structure
+  view) and `util/`. Keep the dependency direction: `discovery`, `protocol` and
+  `util` do not depend on the other subpackages and use as little of
+  `com.intellij.*` as they can (they are the part testable without the IDE);
+  `run` may use them; `console`, `snapshot` and `editor` may use everything.
 - Building the plugin (both targets):
   `./gradlew buildPlugin -DIDEA_VER=2025.3 -x bunch -x buildSearchableOptions --offline`
   and the same with `-DIDEA_VER=2026.2`. Do **not** pass `-PlocalIde` for the

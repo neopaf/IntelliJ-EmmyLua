@@ -43,10 +43,10 @@ class LuaRunConfigurationProducer : LazyRunConfigurationProducer<LuaAppRunConfig
         // duplicate them.
         val virtualFile = containingFile.virtualFile ?: return false
         val path = java.nio.file.Path.of(virtualFile.path)
-        val manifest = com.tang.intellij.lua.debugger.luaunit.LuaTestManifest.findManifest(path)
+        val manifest = com.tang.intellij.lua.debugger.luaunit.discovery.LuaTestManifest.findManifest(path)
         if (manifest != null) {
             val inSuite = try {
-                com.tang.intellij.lua.debugger.luaunit.LuaTestManifest.files(manifest)
+                com.tang.intellij.lua.debugger.luaunit.discovery.LuaTestManifest.files(manifest)
                     .any { it.toAbsolutePath().normalize() == path.toAbsolutePath().normalize() }
             } catch (e: Exception) {
                 false
@@ -60,8 +60,8 @@ class LuaRunConfigurationProducer : LazyRunConfigurationProducer<LuaAppRunConfig
         // execute no test and open no tests tree. Its rows belong to the suite
         // files and are started from the tests tree or the gutter markers.
         if (manifest != null) {
-            val manifestRoot = com.tang.intellij.lua.debugger.luaunit.LuaUnitProjectRoot.of(manifest)
-            if (manifestRoot != null && com.tang.intellij.lua.debugger.luaunit.LuaUnitDataSources
+            val manifestRoot = com.tang.intellij.lua.debugger.luaunit.discovery.LuaUnitProjectRoot.of(manifest)
+            if (manifestRoot != null && com.tang.intellij.lua.debugger.luaunit.discovery.LuaUnitDataSources
                     .find(manifest, path, manifestRoot).isNotEmpty()
             ) {
                 return false
